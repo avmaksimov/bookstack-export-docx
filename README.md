@@ -31,7 +31,15 @@ Confirm installation after checking the source. When updating, select **Replace 
 
 ### LinuxServer.io Docker
 
-Extend your existing BookStack image using [examples/Dockerfile](examples/Dockerfile) as a starting point. Use the same BookStack tag as your deployment, rebuild the image and recreate the container with your existing persistent mounts. Do not install Pandoc only inside a disposable running container.
+Extend your existing BookStack image using the following `Dockerfile`:
+
+```dockerfile
+ARG BOOKSTACK_TAG
+FROM lscr.io/linuxserver/bookstack:${BOOKSTACK_TAG}
+RUN apk add --no-cache pandoc-cli
+```
+
+Pass your deployed BookStack tag as `--build-arg BOOKSTACK_TAG=YOUR_TAG` when building the image. Rebuild the image and recreate the container with your existing persistent mounts. Do not install Pandoc only inside a disposable running container.
 
 With Pandoc installed, run:
 
@@ -50,6 +58,12 @@ For other Docker images, adapt the container name, application user and applicat
 ## Usage
 
 Open a page, chapter or book, choose Export → Microsoft Word (.docx), and wait for the download. An indeterminate progress indicator is shown while the document is being generated. The interface supports English and Russian, with English fallback. The entry is hidden when Pandoc is not found.
+
+![Microsoft Word in the BookStack export menu](https://raw.githubusercontent.com/avmaksimov/bookstack-export-docx/main/screenshots/export-menu.png)
+
+![Exported document in LibreOffice Writer](https://raw.githubusercontent.com/avmaksimov/bookstack-export-docx/main/screenshots/export-result.png)
+
+[Download an example DOCX document](https://github.com/avmaksimov/bookstack-export-docx/blob/main/examples/bookstack-docx-export.docx?raw=true).
 
 ## Formatting and heading hierarchy
 
@@ -100,6 +114,16 @@ Move `bookstack-docx-export` out of the active theme's `modules/` directory, the
 ## Development
 
 Run `php tests/safe-html.php` and `php tests/headings.php --pandoc` and `php tests/links.php --pandoc` with PHP DOM, ZipArchive and Pandoc and lint the PHP source files with `php -l`. Build an installation ZIP with `python3 scripts/package.py`. The module manifest is at the ZIP root.
+
+The security integration test, `tests/security.php`, checks real HTTP requests, access controls, exclusion of restricted content from exported documents, authentication and CSRF.
+
+**Run only in an isolated disposable test instance**, never in production: the script changes the default administrator password and creates test fixtures. Use a separate internal Docker network without published ports, empty volumes, MariaDB with the network alias `database`, and a LinuxServer.io BookStack container with Pandoc. Set `APP_URL=http://127.0.0.1`, `AUTH_METHOD=standard`, `DB_HOST=database`, and `APP_THEME=custom`; disable public access, retain the default `admin@admin.com` account, and install the module into the active theme. The script checks the expected module version; update that check when testing a different version. Remove the disposable instance and its volumes after the test.
+
+```sh
+docker exec -i -u abc -w /app/www bs-docx-security-test-app php < tests/security.php
+```
+
+Tests, example documents and screenshots are repository-only and are not included in the installation ZIP.
 
 ## License
 

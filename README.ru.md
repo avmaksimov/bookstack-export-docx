@@ -31,7 +31,15 @@ php artisan bookstack:install-module /path/to/bookstack-export-docx.zip
 
 ### Docker LinuxServer.io
 
-Расширьте существующий образ BookStack, используя [examples/Dockerfile](examples/Dockerfile) как пример. Укажите тег BookStack из своей конфигурации, пересоберите образ и пересоздайте контейнер с существующими постоянными томами. Не устанавливайте Pandoc только в работающий временный контейнер.
+Расширьте существующий образ BookStack с помощью следующего `Dockerfile`:
+
+```dockerfile
+ARG BOOKSTACK_TAG
+FROM lscr.io/linuxserver/bookstack:${BOOKSTACK_TAG}
+RUN apk add --no-cache pandoc-cli
+```
+
+При сборке передайте тег BookStack из своей конфигурации через `--build-arg BOOKSTACK_TAG=ВАШ_ТЕГ`. Пересоберите образ и пересоздайте контейнер с существующими постоянными томами. Не устанавливайте Pandoc только в работающий временный контейнер.
 
 После установки Pandoc выполните:
 
@@ -50,6 +58,12 @@ docker exec -it -u abc -w /app/www bookstack php artisan bookstack:install-modul
 ## Использование
 
 Откройте страницу, главу или книгу и выберите «Экспорт → Microsoft Word (.docx)». Во время формирования отображается индикатор ожидания без процентов. Поддерживаются русский и английский языки; при отсутствии перевода используется английский. Если Pandoc не найден, пункт меню не отображается.
+
+![Пункт Microsoft Word в меню экспорта BookStack](https://raw.githubusercontent.com/avmaksimov/bookstack-export-docx/main/screenshots/export-menu.png)
+
+![Экспортированный документ в LibreOffice Writer](https://raw.githubusercontent.com/avmaksimov/bookstack-export-docx/main/screenshots/export-result.png)
+
+[Скачать пример документа DOCX](https://github.com/avmaksimov/bookstack-export-docx/blob/main/examples/bookstack-docx-export.docx?raw=true).
 
 ## Форматирование и иерархия заголовков
 
@@ -100,6 +114,16 @@ docker exec -it -u abc -w /app/www bookstack php artisan bookstack:install-modul
 ## Разработка
 
 Для проверки очистки HTML и иерархии заголовков запустите `php tests/safe-html.php` и `php tests/headings.php --pandoc` и `php tests/links.php --pandoc` с установленными PHP DOM, ZipArchive и Pandoc, для проверки синтаксиса — `php -l` для PHP-файлов. Установочный ZIP создаётся командой `python3 scripts/package.py`. Манифест находится в корне архива.
+
+Интеграционный тест безопасности: `tests/security.php`. Он проверяет реальные HTTP-запросы, разграничение доступа, отсутствие закрытого содержимого в экспортированных документах, аутентификацию и CSRF.
+
+**Запускайте только в одноразовом изолированном тестовом экземпляре**, не в рабочем BookStack: сценарий изменяет пароль стандартного администратора и создаёт тестовые данные. Для запуска используйте отдельную внутреннюю Docker-сеть без опубликованных портов, пустые тома, MariaDB с сетевым псевдонимом `database` и BookStack LinuxServer.io с Pandoc. Установите `APP_URL=http://127.0.0.1`, `AUTH_METHOD=standard`, `DB_HOST=database`, `APP_THEME=custom`, отключите публичный доступ, сохраните стандартного администратора `admin@admin.com` и установите модуль в активную тему. Сценарий проверяет ожидаемую версию модуля; при тестировании другой версии обновите эту проверку. После запуска удалите тестовый экземпляр вместе с его томами.
+
+```sh
+docker exec -i -u abc -w /app/www bs-docx-security-test-app php < tests/security.php
+```
+
+Тесты, демонстрационные файлы и скриншоты находятся только в репозитории и не включаются в установочный ZIP.
 
 ## Лицензия
 

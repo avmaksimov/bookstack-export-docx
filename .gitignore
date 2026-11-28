@@ -1,2 +1,10 @@
 /dist/
 *.log
+
+# Office temporary and lock files
+.~lock.*#
+~$*
+
+# Python cache
+__pycache__/
+*.pyc

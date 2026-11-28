@@ -7,7 +7,7 @@ root = Path(__file__).resolve().parents[1]
 output = root / 'dist' / 'bookstack-export-docx.zip'
 output.parent.mkdir(exist_ok=True)
 files = [root / name for name in ('bookstack-module.json', 'functions.php', 'README.md', 'README.ru.md', 'LICENSE')]
-for directory in ('src', 'views', 'lang', 'examples', 'tests'):
+for directory in ('src', 'views', 'lang'):
     files.extend(path for path in (root / directory).rglob('*') if path.is_file())
 with ZipFile(output, 'w', compression=ZIP_DEFLATED) as archive:
     for path in sorted(files):
