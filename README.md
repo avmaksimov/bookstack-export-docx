@@ -70,7 +70,7 @@ Open a page, chapter or book, choose Export → Microsoft Word (.docx), and wait
 The exported page, chapter or book name is written once using Word's **Title** style. The levels of headings within the document follow its exported structure. A large heading in a standalone page is Heading 1; when exported as part of a chapter or book, it is nested beneath the page name.
 
 | BookStack element | HTML | Page export | Chapter export | Book: page outside a chapter | Book: page inside a chapter |
-| --- | --- | --- | --- | --- | --- | --- |
+| --- | --- | --- | --- | --- | --- |
 | Exported entity name | `h1` | Title | Title | Title | Title |
 | Chapter name | `h1` | — | — | — | Heading 1 |
 | Page name | `h1` | — | Heading 1 | Heading 1 | Heading 2 |
