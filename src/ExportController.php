@@ -10,6 +10,9 @@ use Symfony\Component\Process\Process;
 use RuntimeException;
 use Throwable;
 
+require_once __DIR__ . '/Converter.php';
+require_once __DIR__ . '/Toc.php';
+
 final class ExportController extends Controller
 {
     public function book(BookQueries $queries, string $bookSlug)
@@ -42,19 +45,38 @@ final class ExportController extends Controller
                 'chapter' => $formatter->chapterToContainedHtml($entity),
                 'page' => $formatter->pageToContainedHtml($entity),
             };
-            $html = SafeHtml::fromContained($contained, $entity->name);
+            // Only visible pages in the selected entity are candidates. Links also
+            // checks that the target is present in the native export HTML.
+            if ($type === 'page') {
+                $visiblePages = [$entity];
+            } else {
+                $query = app(PageQueries::class)->visibleForList();
+                $visiblePages = $type === 'book'
+                    ? $query->where('book_id', '=', $entity->id)->where('draft', '=', false)->get()
+                    : $query->where('chapter_id', '=', $entity->id)->get();
+            }
+            $pages = [];
+            foreach ($visiblePages as $page) {
+                $pages[(int) $page->id] = ['url' => $page->getUrl(), 'permalink' => $page->getPermalink()];
+            }
+            $html = SafeHtml::fromContained($contained, $entity->name, $type, $pages);
             $input = $dir . '/input.html';
             $output = $dir . '/output.docx';
             if (file_put_contents($input, $html) === false) {
                 throw new RuntimeException('Cannot write export input');
             }
             chmod($input, 0600);
-            $args = [$binary, '--sandbox', '--from=html', '--to=docx', '--output=' . $output, $input];
+            $args = Converter::arguments($binary, $input, $output, $type);
             $process = new Process($args, $dir);
             $process->setTimeout(45);
             $process->disableOutput();
             $process->mustRun();
             if (!is_file($output) || filesize($output) === 0 || filesize($output) > 64 * 1024 * 1024) {
+                throw new RuntimeException('Invalid export output');
+            }
+            Toc::prepare($output, $type);
+            clearstatcache(true, $output);
+            if (filesize($output) > 64 * 1024 * 1024) {
                 throw new RuntimeException('Invalid export output');
             }
             $content = file_get_contents($output);

@@ -7,13 +7,16 @@ use DOMNode;
 use DOMText;
 use RuntimeException;
 
+require_once __DIR__ . '/Headings.php';
+require_once __DIR__ . '/Links.php';
+
 /** Rebuild HTML using an explicit element and attribute allowlist. */
 final class SafeHtml
 {
     private const TAGS = ['article','section','div','span','p','h1','h2','h3','h4','h5','h6','br','hr','strong','b','em','i','u','s','strike','del','ins','sub','sup','blockquote','pre','code','kbd','samp','var','ul','ol','li','dl','dt','dd','table','caption','thead','tbody','tfoot','tr','th','td','colgroup','col','a','img','figure','figcaption','details','summary','mark','small','abbr','cite','q'];
     private const DROP = ['script','style','iframe','object','embed','svg','math','template','form','input','button','select','textarea','video','audio','source','link','meta','base','noscript','head'];
 
-    public static function fromContained(string $html, string $title): string
+    public static function fromContained(string $html, string $title, string $type, array $pages = []): string
     {
         if (strlen($html) > 48 * 1024 * 1024) {
             throw new RuntimeException('Document exceeds export size limit');
@@ -32,6 +35,10 @@ final class SafeHtml
         if (!$body) {
             throw new RuntimeException('Export HTML has no body');
         }
+        if ($pages) {
+            Links::rewrite($body, $type, $pages);
+        }
+        Headings::normalize($body, $type);
         $output = '';
         foreach ($body->childNodes as $child) {
             $output .= self::node($child);
@@ -91,7 +98,8 @@ final class SafeHtml
                 $attrs .= ' ' . $name . '="' . $node->getAttribute($name) . '"';
             }
         }
-        if ($tag === 'a') {
+        if ($tag === 'a' && $node->getElementsByTagName('img')->length === 0) {
+            // Do not export the clickable wrapper around an image.
             $href = trim($node->getAttribute('href'));
             if (preg_match('~^(https?://|mailto:|#)~i', $href) && !preg_match('/[\x00-\x1f\x7f]/', $href)) {
                 $attrs .= ' href="' . self::esc($href) . '"';
