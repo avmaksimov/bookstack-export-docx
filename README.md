@@ -65,6 +65,12 @@ Open a page, chapter or book, choose Export → Microsoft Word (.docx), and wait
 
 [Download an example DOCX document](https://github.com/avmaksimov/bookstack-export-docx/blob/main/examples/bookstack-docx-export.docx?raw=true).
 
+## Related Modules
+
+[BookStack Export Menu](https://github.com/avmaksimov/bookstack-export-menu) — personalize the native export menu, manage format visibility and ordering, and configure menu behavior.
+
+Both modules can be used independently or together.
+
 ## Formatting and heading hierarchy
 
 The exported page, chapter or book name is written once using Word's **Title** style. The levels of headings within the document follow its exported structure. A large heading in a standalone page is Heading 1; when exported as part of a chapter or book, it is nested beneath the page name.
