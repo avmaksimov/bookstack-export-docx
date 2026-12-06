@@ -46,7 +46,27 @@ jobs:
           php tests/headings.php --pandoc
           php tests/links.php --pandoc
           php tests/media.php --pandoc
+
+      - name: Test all image formats with AVIF-enabled PHP GD
+        run: |
+          # Distribution PHP GD builds can omit AVIF even when GD is installed.
+          # Build GD explicitly with all supported codecs in a disposable container.
+          # Reuse the already verified Pandoc package from the preceding step.
+          docker run --rm -i \
+            --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/workspace,readonly" \
+            --mount type=bind,src=/tmp/pandoc.deb,dst=/tmp/pandoc.deb,readonly \
+            --workdir /workspace php:8.3-cli-bookworm bash -se <<'SH'
+          set -eux
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            libavif-dev libjpeg62-turbo-dev libpng-dev libwebp-dev libzip-dev \
+            /tmp/pandoc.deb
+          docker-php-ext-configure gd --with-avif --with-jpeg --with-webp
+          docker-php-ext-install -j2 gd zip
+          php -r 'print_r(gd_info());'
+          pandoc --version
           php tests/image-formats.php --pandoc
+          SH
 
       - name: Build and verify installation archive
         run: |
