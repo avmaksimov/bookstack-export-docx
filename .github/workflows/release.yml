@@ -42,6 +42,7 @@ jobs:
         run: |
           php -l functions.php
           find src lang tests -type f -name '*.php' -print0 | xargs -0 -r -n 1 php -l
+          php tests/lock.php
           php tests/safe-html.php
           php tests/headings.php --pandoc
           php tests/links.php --pandoc
@@ -74,7 +75,7 @@ jobs:
           cd dist
           sha256sum --check "$MODULE_ARCHIVE.sha256"
 
-      - name: Publish release
+      - name: Publish pre-release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -82,5 +83,7 @@ jobs:
             "dist/$MODULE_ARCHIVE" \
             "dist/$MODULE_ARCHIVE.sha256" \
             --verify-tag \
+            --prerelease \
+            --latest=false \
             --title "$GITHUB_REF_NAME" \
             --notes-file dist/release-notes.md

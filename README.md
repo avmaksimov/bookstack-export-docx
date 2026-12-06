@@ -15,7 +15,7 @@ The module uses the native BookStack HTML exporter and converts its output with 
 
 Back up the active theme first. If you have not configured a theme, see [Applying themes and hacks](https://www.bookstackapp.com/hacks/applying/). Install Pandoc using the appropriate package manager for your system or the [official Pandoc packages](https://pandoc.org/installing.html). Check that `pandoc --help` lists `--sandbox` and that the version reports Lua support. Some distribution packages do not embed the DOCX templates and cannot create DOCX files in sandbox mode. If an ordinary sandboxed DOCX conversion reports missing data files, use an official compatible Pandoc build instead of disabling sandbox mode.
 
-Install directly from the latest published release by running the following from the BookStack application directory as the application user:
+Install directly from the latest stable release by running the following from the BookStack application directory as the application user:
 
 ```sh
 php artisan bookstack:install-module https://github.com/avmaksimov/bookstack-export-docx/releases/latest/download/bookstack-export-docx.zip
@@ -27,7 +27,7 @@ Alternatively, download the installation ZIP from [Releases](https://github.com/
 php artisan bookstack:install-module /path/to/bookstack-export-docx.zip
 ```
 
-Confirm installation after checking the source. When updating, select **Replace existing module**. For a fixed version, use its release asset URL instead of the latest-release URL. Clear compiled views if necessary with `php artisan view:clear`.
+Confirm installation after checking the source. When updating, select **Replace existing module**. For a fixed version (including a pre-release), use its release asset URL instead of the latest-release URL. Pre-releases are intended for testing and are not served by the latest stable release URL. Clear compiled views if necessary with `php artisan view:clear`.
 
 ### LinuxServer.io Docker
 
@@ -124,7 +124,7 @@ The following optional values can be added to BookStack's `.env` or supplied as 
 
 Invalid or out-of-range values fall back to their defaults. The timeout covers Pandoc conversion only, not HTML preparation, TOC processing or transfer. The heap limit is a GHC RTS limit, not a hard limit on total process memory (RSS), PHP memory or OS resources. Increase these values only after measuring available resources. If configuration caching is in use, clear the BookStack configuration cache (`php artisan config:clear`); refresh PHP workers or recreate the container when required for changed environment variables. Web server, reverse proxy and PHP request limits may also affect export requests.
 
-A nonblocking filesystem lock in BookStack's application storage allows one DOCX export at a time for workers sharing that storage. Other requests receive a busy message and can retry later. This is not a distributed lock for separate instances without shared storage, nor a hard OS resource boundary. Successful and failed export attempts log sizes, timings and error stages to the BookStack application log without logging document content, paths or converter output. Temporary files are removed at the end of the request, including ordinary failures; forced process termination or host failure may leave a private temporary directory behind.
+A nonblocking filesystem lock in a private directory under PHP's temporary directory allows one DOCX export at a time for workers of the same BookStack installation sharing that directory. The application storage directory does not need to be writable. Other requests receive a busy message and can retry later. This is not a distributed lock for separate containers or hosts without a shared temporary directory, nor a hard OS resource boundary. Successful and failed export attempts log sizes, timings and error stages to the BookStack application log without logging document content, paths or converter output. Temporary files are removed at the end of the request, including ordinary failures; forced process termination or host failure may leave a private temporary directory behind.
 
 ## Security and limitations
 

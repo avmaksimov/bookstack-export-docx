@@ -12,9 +12,16 @@ Release automation runs only when a new `vX.Y.Z` Git tag is pushed. A normal bra
    git push origin v1.2.3
    ```
 
-GitHub Actions validates the tag and changelog, runs the standalone tests, builds the installation ZIP using `scripts/package.py`, validates its contents and publishes the ZIP plus its SHA-256 checksum. No local Python, Pandoc, browser or personal access token is required for publishing. The repository must allow GitHub Actions and the workflow's `contents: write` permission.
+GitHub Actions validates the tag and changelog, runs the standalone tests, builds the installation ZIP using `scripts/package.py`, validates its contents and publishes the ZIP plus its SHA-256 checksum as a **pre-release**, not as the latest stable release. No local Python, Pandoc, browser or personal access token is required for automated publishing. The repository must allow GitHub Actions and the workflow's `contents: write` permission.
 
-Check the **Actions** tab for errors. If validation or tests fail, no release is published. Do not move or recreate already published version tags; fix the problem and use a new version/tag if needed. The workflow never updates or overwrites an existing release. Previously published releases are not rebuilt when automation is added.
+Check the **Actions** tab for errors. If validation or tests fail, no release is published. Do not move or recreate already published version tags (including pre-releases); fix the problem and use a new version/tag if needed. The workflow never updates or overwrites an existing release. Previously published releases are not rebuilt when automation is added.
+
+## Acceptance and promotion
+
+1. Install the pre-release by its exact asset URL, for example `https://github.com/avmaksimov/bookstack-export-docx/releases/download/v1.2.3/bookstack-export-docx.zip`. Back up the existing module first. Do not use the latest-release URL for acceptance testing.
+2. On an actual BookStack installation, verify page, chapter and book exports (including a large illustrated book), embedded images, internal links, clickable and updateable TOC, resource limits, concurrent export rejection and recovery, and application logs. Confirm installation works without manual lock-file creation or application-storage permission changes.
+3. If acceptance succeeds, edit the same GitHub release, clear **This is a pre-release**, select **Set as latest release**, and save. Do not change the tag or rebuild the installation asset. The stable release URL will then point to the accepted version.
+4. If acceptance fails, leave the release marked as a pre-release and publish a new patch version after fixing the problem. Never replace the assets of a published release. Roll back to the previous working module if necessary.
 
 Use the named installation ZIP asset, not GitHub's automatically generated source archive. To verify a downloaded asset, place the ZIP and its `.sha256` file in the same directory and run:
 

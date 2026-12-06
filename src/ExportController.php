@@ -15,6 +15,7 @@ require_once __DIR__ . '/Converter.php';
 require_once __DIR__ . '/Toc.php';
 require_once __DIR__ . '/Media.php';
 require_once __DIR__ . '/Limits.php';
+require_once __DIR__ . '/ExportLock.php';
 
 final class ExportController extends Controller
 {
@@ -37,11 +38,11 @@ final class ExportController extends Controller
     {
         $binary = Registry::binary();
         abort_unless($binary !== null, 503, Registry::text('missing'));
-        // The application-owned storage directory is shared by PHP workers.
-        // Do not unlink the lock file: another worker may already have it open.
-        $lock = @fopen(storage_path('framework/bs-docx-export.lock'), 'c');
-        if ($lock === false) {
-            logger()->warning('DOCX Export failed', ['stage' => 'lock']);
+        // The installation path scopes the lock without requiring writable storage/.
+        try {
+            $lock = ExportLock::open(sys_get_temp_dir(), realpath(base_path()) ?: base_path());
+        } catch (Throwable $e) {
+            logger()->warning('DOCX Export failed', ['stage' => 'lock', 'exception_type' => get_class($e)]);
             abort(503, Registry::text('export_failed'));
         }
         if (!flock($lock, LOCK_EX | LOCK_NB)) {

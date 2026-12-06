@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.1
+
+- Fixed DOCX exports on installations with read-only application storage directories, including LinuxServer.io Docker.
+- Moved the export lock to a private per-installation temporary directory and added lock regression tests.
+- Publish automated releases as pre-releases until installation and acceptance testing are complete.
+
 ## 1.2.0
 
 - Added AVIF support and PNG normalization of WebP/AVIF for Office compatibility; original PNG, JPEG and GIF files (including draw.io PNG diagrams) remain unchanged.
@@ -15,9 +21,13 @@
 
 ## 1.0.1
 
+Published under tag `v1.1`.
+
 - Improved the document heading hierarchy for page, chapter and book exports.
 - Added native Word tables of contents and improved internal document links and bookmarks.
 
 ## 1.0.0
+
+Published under tag `v1.0`.
 
 - Initial release: export BookStack pages, chapters and books to Microsoft Word (.docx) from the native export menu.
