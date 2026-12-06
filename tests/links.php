@@ -87,7 +87,23 @@ foreach ($cases as $type => [$html, $map]) {
             if ($anchor !== '') { check(in_array($anchor, $bookmarks, true), "$type missing Word bookmark $anchor"); $actual[$label] = '#'.$anchor; }
             else $actual[$label] = $relationships[$xp->evaluate('string(@r:id)', $a)] ?? '';
         }
-        foreach ($expected as $label => $href) check(($actual[$label] ?? null) === $href, "$type DOCX link $label: ".($actual[$label] ?? 'missing'));
+        foreach ($expected as $label => $href) {
+			$allowed = [$href];
+
+			if (str_starts_with($href, '#')) {
+				$id = substr($href, 1);
+
+				// Pandoc 3.12+ uses hidden Word bookmarks.
+				$allowed[] = preg_match('/^[a-zA-Z0-9_]{1,39}$/D', $id)
+					? '#_' . $id
+					: '#_' . substr(sha1($id), 1);
+			}
+
+			check(
+				in_array($actual[$label] ?? null, $allowed, true),
+				"$type DOCX link $label: " . ($actual[$label] ?? 'missing')
+			);
+		}
         echo "$type DOCX internal links: OK\n";
     } finally { foreach (glob($dir.'/*') ?: [] as $f) unlink($f); rmdir($dir); }
 }
