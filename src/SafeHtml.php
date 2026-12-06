@@ -116,7 +116,7 @@ final class SafeHtml
 
     private static function raster(string $source): ?string
     {
-        if (!preg_match('~^data:image/(png|jpe?g|gif|webp);base64,([A-Za-z0-9+/=\r\n]+)$~iD', $source, $matches)) {
+        if (!preg_match('~^data:image/(png|jpe?g|gif|webp|avif);base64,([A-Za-z0-9+/=\r\n]+)$~iD', $source, $matches)) {
             return null;
         }
         $data = base64_decode($matches[2], true);
@@ -124,7 +124,7 @@ final class SafeHtml
             return null;
         }
         $info = @getimagesizefromstring($data);
-        if (!$info || ($info[0] * $info[1]) > 40000000 || !in_array($info['mime'], ['image/png','image/jpeg','image/gif','image/webp'], true)) {
+        if (!$info || ($info[0] * $info[1]) > 40000000 || !in_array($info['mime'], ['image/png','image/jpeg','image/gif','image/webp','image/avif'], true)) {
             return null;
         }
         return 'data:' . $info['mime'] . ';base64,' . base64_encode($data);

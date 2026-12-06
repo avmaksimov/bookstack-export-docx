@@ -2,6 +2,9 @@
 
 ## 1.1.0
 
+- Added AVIF support and PNG normalization of WebP/AVIF for Office compatibility; original PNG, JPEG and GIF files (including draw.io PNG diagrams) remain unchanged.
+- Added regression coverage for all native BookStack raster image formats, image deduplication and embedded DOCX media.
+
 - Optimized large book exports by moving validated raster images out of HTML into a private, deduplicated media directory before Pandoc conversion.
 - Preserved Pandoc sandbox mode and embedded images without adding any server-side office suite dependency.
 - Added a configurable Pandoc heap limit and conversion timeout, and prevented concurrent conversions on a single BookStack instance sharing application storage.

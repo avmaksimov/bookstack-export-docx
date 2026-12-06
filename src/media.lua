@@ -3,8 +3,7 @@
 local mime = {
     png = "image/png",
     jpeg = "image/jpeg",
-    gif = "image/gif",
-    webp = "image/webp"
+    gif = "image/gif"
 }
 local loaded = {}
 

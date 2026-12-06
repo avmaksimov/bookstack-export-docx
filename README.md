@@ -7,7 +7,7 @@ A third-party BookStack theme module that adds **Microsoft Word (.docx)** to the
 ## Requirements
 
 - BookStack with Theme System Modules support and an active theme.
-- PHP DOM, ZipArchive and Pandoc with Lua filters, `--sandbox`, GHC RTS heap limits and embedded DOCX data files, installed in the environment running PHP. Pandoc 3.10 has been tested with the optimized media conversion path.
+- PHP DOM, ZipArchive, GD (with WebP/AVIF support for those formats) and Pandoc with Lua filters, `--sandbox`, GHC RTS heap limits and embedded DOCX data files, installed in the environment running PHP. Pandoc 3.10 has been tested with the optimized media conversion path.
 
 The module uses the native BookStack HTML exporter and converts its output with Pandoc. Native export formats, including PDF, are not modified. No server-side office suite is required.
 
@@ -113,6 +113,8 @@ Links to pages included in the exported document, including BookStack permanent 
 
 Validated embedded raster images are extracted into a private temporary directory and deduplicated by SHA-256. A module-owned Lua filter loads only the generated media paths into Pandoc's media bag. This avoids passing large Base64 image strings to the Pandoc HTML parser. Images remain embedded in the resulting DOCX and do not require access to BookStack or an external server.
 
+PNG (including draw.io diagrams), JPEG/JPG and GIF are preserved without re-encoding. WebP and AVIF are converted to PNG with PHP GD for broader Office compatibility, retaining dimensions and transparency where supported by the decoder. Identical sources are converted only once. Animation playback, color profiles and high-bit-depth fidelity are not guaranteed; animated WebP/AVIF that cannot be decoded by GD cause an export error. Missing codec support, failed conversion or a converted PNG exceeding 12 MiB also causes an export error rather than silently dropping the image. Existing image limits of 12 MiB per source and 40 million pixels remain; unique prepared media is limited to 64 MiB in total.
+
 The following optional values can be added to BookStack's `.env` or supplied as application environment variables. No changes are required for normal use.
 
 | Variable | Default | Allowed range |
@@ -134,7 +136,7 @@ Move `bookstack-docx-export` out of the active theme's `modules/` directory, the
 
 ## Development
 
-Run `php tests/safe-html.php`, `php tests/headings.php --pandoc`, `php tests/links.php --pandoc` and `php tests/media.php --pandoc` with PHP DOM, ZipArchive and a compatible Pandoc, and lint the PHP source files with `php -l`. Build an installation ZIP with `python3 scripts/package.py`. The module manifest is at the ZIP root. See [RELEASING.md](https://github.com/avmaksimov/bookstack-export-docx/blob/main/RELEASING.md) for automatic tagged releases.
+Run `php tests/safe-html.php`, `php tests/headings.php --pandoc`, `php tests/links.php --pandoc`, `php tests/media.php --pandoc` and `php tests/image-formats.php --pandoc` with PHP DOM, ZipArchive, GD (including WebP and AVIF) and a compatible Pandoc, and lint the PHP source files with `php -l`. Build an installation ZIP with `python3 scripts/package.py`. The module manifest is at the ZIP root. See [RELEASING.md](https://github.com/avmaksimov/bookstack-export-docx/blob/main/RELEASING.md) for automatic tagged releases.
 
 The security integration test, `tests/security.php`, checks real HTTP requests, access controls, exclusion of restricted content from exported documents, authentication and CSRF.
 

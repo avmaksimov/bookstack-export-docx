@@ -30,7 +30,7 @@ jobs:
       - name: Install test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y php-cli php-xml php-zip php-mbstring
+          sudo apt-get install -y php-cli php-xml php-zip php-mbstring php-gd
           # Distribution builds may not embed the data needed by sandboxed DOCX writers.
           curl --fail --location --retry 3 --output /tmp/pandoc.deb https://github.com/jgm/pandoc/releases/download/3.14/pandoc-3.14-1-amd64.deb
           echo 'dedb81f20345b76d7168ba551d90abceb707977fece789a79874094fe3833915  /tmp/pandoc.deb' | sha256sum --check
@@ -46,6 +46,7 @@ jobs:
           php tests/headings.php --pandoc
           php tests/links.php --pandoc
           php tests/media.php --pandoc
+          php tests/image-formats.php --pandoc
 
       - name: Build and verify installation archive
         run: |
