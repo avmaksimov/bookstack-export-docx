@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.4
+
+Release title: Refined Image Alignment and Pagination
+
+- Center single-picture table cells horizontally and vertically without enlarging the pictures.
+- Keep compact explicit or clearly marked bold leading table headings with the first compact body row, without inventing repeating headers.
+- Separate large line-separated screenshot groups into independent paragraphs and keep short preceding explanations with suitable pictures.
+- Add regression checks for image alignment, header grouping, pagination hints and unchanged embedded media.
+
 ## 1.2.3
 
 Release title: Improved Table and Image Layout

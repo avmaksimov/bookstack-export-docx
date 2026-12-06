@@ -7,7 +7,7 @@ use DOMXPath;
 use RuntimeException;
 use ZipArchive;
 
-/** Adjust the generated Word table geometry without changing embedded media. */
+/** Adjust generated Word geometry and pagination without changing embedded media. */
 final class DocxLayout
 {
     private const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
@@ -52,7 +52,8 @@ final class DocxLayout
             if (!$grid || min($grid) <= 0) {
                 continue;
             }
-            foreach ($xp->query('./w:tr', $table) as $row) {
+            $rows = iterator_to_array($xp->query('./w:tr', $table));
+            foreach ($rows as $row) {
                 $position = (int) $xp->evaluate('string(w:trPr/w:gridBefore/@w:val)', $row);
                 $compact = true;
                 $cells = $xp->query('./w:tc', $row);
@@ -133,6 +134,9 @@ final class DocxLayout
                         }
                         $pictureHeight += $cy / self::EMU_PER_TWIP;
                     }
+                    if (self::centerPictureCell($xp, $cell)) {
+                        $changed = true;
+                    }
                     // Conservative heuristic, not pagination: only compact rows
                     // are marked cantSplit. Long text, nested tables, vertical
                     // merges and large images retain the editor's normal behavior.
@@ -163,6 +167,230 @@ final class DocxLayout
                     $pr->insertBefore(self::element($row, 'cantSplit'), $before);
                     $changed = true;
                 }
+            }
+            if (self::keepHeaders($xp, $rows)) {
+                $changed = true;
+            }
+        }
+        if (self::spacePictures($xp)) {
+            $changed = true;
+        }
+        return $changed;
+    }
+
+    /** Set a direct Word paragraph property in schema order, overriding inherited styles. */
+    private static function paragraphProperty(DOMXPath $xp, DOMElement $p, string $name, array $attrs): bool
+    {
+        $pr = $xp->query('./w:pPr', $p)->item(0);
+        if (!$pr) {
+            $pr = self::element($p, 'pPr');
+            $p->insertBefore($pr, $p->firstChild);
+        }
+        $node = $xp->query('./w:' . $name, $pr)->item(0);
+        $changed = false;
+        if (!$node) {
+            $node = self::element($p, $name);
+            $order = ['pStyle','keepNext','keepLines','pageBreakBefore','framePr','widowControl','numPr','suppressLineNumbers','pBdr','shd','tabs','suppressAutoHyphens','kinsoku','wordWrap','overflowPunct','topLinePunct','autoSpaceDE','autoSpaceDN','bidi','adjustRightInd','snapToGrid','spacing','ind','contextualSpacing','mirrorIndents','suppressOverlap','jc','textDirection','textAlignment','textboxTightWrap','outlineLvl','divId','cnfStyle','rPr','sectPr','pPrChange'];
+            $rank = array_search($name, $order, true);
+            $before = null;
+            foreach ($pr->childNodes as $child) {
+                if ($child instanceof DOMElement && $child->namespaceURI === self::W) {
+                    $other = array_search($child->localName, $order, true);
+                    if ($other !== false && $other > $rank) {
+                        $before = $child;
+                        break;
+                    }
+                }
+            }
+            $pr->insertBefore($node, $before);
+            $changed = true;
+        }
+        foreach ($attrs as $key => $value) {
+            if ($node->getAttributeNS(self::W, $key) !== $value) {
+                $node->setAttributeNS(self::W, 'w:' . $key, $value);
+                $changed = true;
+            }
+        }
+        return $changed;
+    }
+
+    /** Single-picture cells are treated as icons, not as text-alignment hints. */
+    private static function centerPictureCell(DOMXPath $xp, DOMElement $cell): bool
+    {
+        if ($xp->query('./w:p', $cell)->length !== 1
+            || $xp->query('.//wp:inline[.//pic:pic]', $cell)->length !== 1
+            || $xp->query('.//w:t[normalize-space(.) != ""] | .//w:tab | .//w:br | .//wp:anchor | .//w:tcPr/w:vMerge | .//w:numPr', $cell)->length) {
+            return false;
+        }
+        $p = $xp->query('./w:p', $cell)->item(0);
+        $changed = self::paragraphProperty($xp, $p, 'jc', ['val'=>'center']);
+        $changed = self::paragraphProperty($xp, $p, 'ind', ['left'=>'0', 'right'=>'0', 'firstLine'=>'0']) || $changed;
+        $ind = $xp->query('./w:pPr/w:ind', $p)->item(0);
+        foreach (['start','end','hanging','leftChars','rightChars','startChars','endChars','firstLineChars','hangingChars'] as $attr) {
+            if ($ind->hasAttributeNS(self::W, $attr)) {
+                $ind->removeAttributeNS(self::W, $attr);
+                $changed = true;
+            }
+        }
+        $pr = $xp->query('./w:tcPr', $cell)->item(0);
+        if (!$pr) {
+            $pr = self::element($cell, 'tcPr');
+            $cell->insertBefore($pr, $cell->firstChild);
+        }
+        $align = $xp->query('./w:vAlign', $pr)->item(0);
+        if (!$align) {
+            $align = self::element($cell, 'vAlign');
+            $before = $xp->query('./w:hideMark | ./w:headers | ./w:cellIns | ./w:cellDel | ./w:cellMerge | ./w:tcPrChange', $pr)->item(0);
+            $pr->insertBefore($align, $before);
+        }
+        if ($align->getAttributeNS(self::W, 'val') !== 'center') {
+            $align->setAttributeNS(self::W, 'w:val', 'center');
+            $changed = true;
+        }
+        return $changed;
+    }
+
+    /** Keep short header rows with the first body row; do not invent repeating headers. */
+    private static function keepHeaders(DOMXPath $xp, array $rows): bool
+    {
+        $headers = [];
+        // The normal BookStack WYSIWYG also uses bold TD cells for table headings.
+        // Recognize at most two compact, fully bold leading rows (including a title).
+        foreach ($rows as $i => $row) {
+            if ($i >= count($rows) - 1 || $i >= 2) {
+                break;
+            }
+            $explicit = $xp->query('./w:trPr/w:tblHeader[not(@w:val="0" or @w:val="false" or @w:val="off")]', $row)->length > 0;
+            $compact = $xp->query('./w:trPr/w:cantSplit', $row)->length > 0;
+            if (!$compact || $xp->query('.//w:drawing | .//w:tbl | .//w:vMerge', $row)->length) {
+                break;
+            }
+            $text = '';
+            $bold = true;
+            foreach ($xp->query('.//w:r[w:t[normalize-space(.) != ""]]', $row) as $run) {
+                $text .= $run->textContent;
+                if (!$xp->query('./w:rPr/w:b[not(@w:val="0" or @w:val="false" or @w:val="off")]', $run)->length) {
+                    $bold = false;
+                }
+            }
+            if (!$explicit && (!$bold || trim($text) === '' || mb_strlen($text, 'UTF-8') > 120)) {
+                break;
+            }
+            $headers[] = $row;
+        }
+        if (!$headers || count($headers) >= count($rows)) {
+            return false;
+        }
+        // Avoid tying a header to another unusually tall row or to nested tables.
+        $next = $rows[count($headers)];
+        if (!$xp->query('./w:trPr/w:cantSplit', $next)->length) {
+            return false;
+        }
+        $changed = false;
+        foreach ($headers as $row) {
+            foreach ($xp->query('./w:tc/w:p', $row) as $p) {
+                $changed = self::paragraphProperty($xp, $p, 'keepNext', ['val'=>'1']) || $changed;
+            }
+        }
+        return $changed;
+    }
+
+    /** Split existing line-separated screenshot groups, never inline icons or mixed content. */
+    private static function splitPictures(DOMXPath $xp, DOMElement $p): bool
+    {
+        if ($xp->query('./w:pPr/w:sectPr | ./w:pPr/w:numPr | ./w:pPr/w:pageBreakBefore | .//wp:anchor | .//w:t[normalize-space(.) != ""]', $p)->length
+            || $xp->query('.//wp:inline[.//pic:pic]', $p)->length < 2) {
+            return false;
+        }
+        $style = $xp->evaluate('string(w:pPr/w:pStyle/@w:val)', $p);
+        if (!in_array($style, ['', 'Normal', 'BodyText', 'FirstParagraph'], true)) {
+            return false;
+        }
+        $groups = [];
+        $group = [];
+        $large = true;
+        foreach ($p->childNodes as $run) {
+            if (!$run instanceof DOMElement) {
+                continue;
+            }
+            if ($run->namespaceURI === self::W && $run->localName === 'pPr') {
+                continue;
+            }
+            if ($run->namespaceURI !== self::W || $run->localName !== 'r') {
+                return false; // Do not move bookmarks, fields or hyperlinks.
+            }
+            $children = $xp->query('./*[not(self::w:rPr)]', $run);
+            if ($children->length !== 1) {
+                return false;
+            }
+            $child = $children->item(0);
+            if ($child->namespaceURI === self::W && $child->localName === 'br'
+                && in_array($child->getAttributeNS(self::W, 'type'), ['', 'textWrapping'], true)) {
+                if (count($group) !== 1) {
+                    return false;
+                }
+                $groups[] = $group[0];
+                $group = [];
+                continue;
+            }
+            if ($child->namespaceURI !== self::W || $child->localName !== 'drawing'
+                || $xp->query('./wp:inline[.//pic:pic]/wp:extent', $child)->length !== 1) {
+                return false;
+            }
+            $size = $xp->query('./wp:inline/wp:extent', $child)->item(0);
+            $large = $large && (int) $size->getAttribute('cx') >= 3000000;
+            $group[] = $run;
+        }
+        if (!$large || count($group) !== 1 || !$groups) {
+            return false;
+        }
+        $groups[] = $group[0];
+        $pr = $xp->query('./w:pPr', $p)->item(0);
+        foreach ($groups as $run) {
+            $new = self::element($p, 'p');
+            if ($pr) {
+                $new->appendChild($pr->cloneNode(true));
+            }
+            $new->appendChild($run);
+            $p->parentNode->insertBefore($new, $p);
+        }
+        $p->parentNode->removeChild($p);
+        return true;
+    }
+
+    private static function spacePictures(DOMXPath $xp): bool
+    {
+        $changed = false;
+        foreach (iterator_to_array($xp->query('/w:document/w:body/w:p[.//wp:inline]')) as $p) {
+            $changed = self::splitPictures($xp, $p) || $changed;
+        }
+        foreach ($xp->query('/w:document/w:body/w:p[count(.//wp:inline[.//pic:pic])=1 and not(.//w:t[normalize-space(.) != ""])]') as $p) {
+            $style = $xp->evaluate('string(w:pPr/w:pStyle/@w:val)', $p);
+            if (!in_array($style, ['', 'Normal', 'BodyText', 'FirstParagraph', 'Figure'], true)
+                || $xp->query('.//w:br | .//wp:anchor | ./w:pPr/w:pageBreakBefore | ./w:pPr/w:sectPr | ./w:pPr/w:numPr', $p)->length) {
+                continue;
+            }
+            // Keep independent pictures out of paragraph keep-next chains. A
+            // captioned figure is deliberately excluded above.
+            $changed = self::paragraphProperty($xp, $p, 'keepNext', ['val'=>'0']) || $changed;
+            $extent = $xp->query('.//wp:inline/wp:extent', $p)->item(0);
+            if (!$extent || (int) $extent->getAttribute('cy') > 4200000) {
+                continue;
+            }
+            $prev = $xp->query('preceding-sibling::*[1][self::w:p]', $p)->item(0);
+            if (!$prev || $xp->query('.//w:drawing | .//w:br | .//w:tab | ./w:pPr/w:sectPr | ./w:pPr/w:numPr | ./w:pPr/w:pageBreakBefore', $prev)->length) {
+                continue;
+            }
+            $prevStyle = $xp->evaluate('string(w:pPr/w:pStyle/@w:val)', $prev);
+            if (!in_array($prevStyle, ['', 'Normal', 'BodyText', 'FirstParagraph'], true)) {
+                continue;
+            }
+            $text = '';
+            foreach ($xp->query('.//w:t', $prev) as $t) {
+                $text .= $t->textContent;
+            }
+            if (trim($text) !== '' && mb_strlen($text, 'UTF-8') <= 120) {
+                $changed = self::paragraphProperty($xp, $prev, 'keepNext', ['val'=>'1']) || $changed;
             }
         }
         return $changed;
