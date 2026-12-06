@@ -7,13 +7,13 @@ A third-party BookStack theme module that adds **Microsoft Word (.docx)** to the
 ## Requirements
 
 - BookStack with Theme System Modules support and an active theme.
-- PHP DOM, ZipArchive and Pandoc with `--sandbox` support, installed in the environment running PHP.
+- PHP DOM, ZipArchive and Pandoc with Lua filters, `--sandbox`, GHC RTS heap limits and embedded DOCX data files, installed in the environment running PHP. Pandoc 3.10 has been tested with the optimized media conversion path.
 
-The module uses the native BookStack HTML exporter and converts its output with Pandoc. Native export formats, including PDF, are not modified.
+The module uses the native BookStack HTML exporter and converts its output with Pandoc. Native export formats, including PDF, are not modified. No server-side office suite is required.
 
 ## Installation and updates
 
-Back up the active theme first. If you have not configured a theme, see [Applying themes and hacks](https://www.bookstackapp.com/hacks/applying/). Install Pandoc using the appropriate package manager for your system (for example `sudo apt install pandoc` on Debian/Ubuntu). Check that `pandoc --help` lists `--sandbox`; some distribution packages are too old.
+Back up the active theme first. If you have not configured a theme, see [Applying themes and hacks](https://www.bookstackapp.com/hacks/applying/). Install Pandoc using the appropriate package manager for your system or the [official Pandoc packages](https://pandoc.org/installing.html). Check that `pandoc --help` lists `--sandbox` and that the version reports Lua support. Some distribution packages do not embed the DOCX templates and cannot create DOCX files in sandbox mode. If an ordinary sandboxed DOCX conversion reports missing data files, use an official compatible Pandoc build instead of disabling sandbox mode.
 
 Install directly from the latest published release by running the following from the BookStack application directory as the application user:
 
@@ -87,7 +87,7 @@ The exported page, chapter or book name is written once using Word's **Title** s
 
 Heading styles can be used in Word's navigation pane and for a table of contents. Custom HTML headings are limited to Heading 6. The original BookStack export formats are unchanged.
 
-Chapter and book exports include a native Word table of contents (levels 1–6) without a visible title, instead of the native BookStack contents list. A standalone page has no automatic table of contents. The initial field contains heading text but no calculated page numbers. Update the table of contents after opening the DOCX to calculate page numbers and activate navigation links (Word: Update Field; LibreOffice Writer: Update Index/Table). Empty books or chapters without headings have no table of contents. TOC paragraph styles preserve the hierarchy when the field is refreshed. The DOCX requests field updates on opening, but automatic recalculation depends on the editor. Update the contents before exporting to PDF.
+Chapter and book exports include a native Word table of contents (levels 1–6) without a visible title, instead of the native BookStack contents list. A standalone page has no automatic table of contents. The initial field contains heading text and internal hyperlinks pointing to unique bookmarks; compatible editors can use the links before recalculating the field. Page numbers are not calculated on the server. Update the table of contents after opening the DOCX to calculate page numbers (Word: Update Field; LibreOffice Writer: Update Index/Table). Empty books or chapters without headings have no table of contents. TOC paragraph styles preserve the hierarchy when the field is refreshed. The DOCX requests field updates on opening, but actual recalculation and how cached links are displayed depend on the editor. Update the contents before exporting to PDF.
 
 | BookStack element | HTML | DOCX representation |
 | --- | --- | --- |
@@ -109,17 +109,32 @@ Appearance depends on Pandoc and the document editor. Custom HTML/CSS and callou
 
 Links to pages included in the exported document, including BookStack permanent page links, are converted to Word bookmarks. Links to supported anchors (headings, paragraphs, divs and spans) in those pages use unique page-scoped bookmarks, so identical heading names in different pages do not conflict. Links to pages or anchors outside the export, unsupported anchors, attachments, external sites and email addresses remain web or email links. Attachments are not embedded. Images are embedded without their enclosing hyperlink. URLs with query parameters are preserved rather than rewritten.
 
+## Large exports and optional settings
+
+Validated embedded raster images are extracted into a private temporary directory and deduplicated by SHA-256. A module-owned Lua filter loads only the generated media paths into Pandoc's media bag. This avoids passing large Base64 image strings to the Pandoc HTML parser. Images remain embedded in the resulting DOCX and do not require access to BookStack or an external server.
+
+The following optional values can be added to BookStack's `.env` or supplied as application environment variables. No changes are required for normal use.
+
+| Variable | Default | Allowed range |
+| --- | --- | --- |
+| `DOCX_EXPORT_TIMEOUT` | 45 seconds | 15–600 seconds |
+| `DOCX_EXPORT_HEAP_MIB` | 512 MiB | 128–4096 MiB |
+
+Invalid or out-of-range values fall back to their defaults. The timeout covers Pandoc conversion only, not HTML preparation, TOC processing or transfer. The heap limit is a GHC RTS limit, not a hard limit on total process memory (RSS), PHP memory or OS resources. Increase these values only after measuring available resources. If configuration caching is in use, clear the BookStack configuration cache (`php artisan config:clear`); refresh PHP workers or recreate the container when required for changed environment variables. Web server, reverse proxy and PHP request limits may also affect export requests.
+
+A nonblocking filesystem lock in BookStack's application storage allows one DOCX export at a time for workers sharing that storage. Other requests receive a busy message and can retry later. This is not a distributed lock for separate instances without shared storage, nor a hard OS resource boundary. Successful and failed export attempts log sizes, timings and error stages to the BookStack application log without logging document content, paths or converter output. Temporary files are removed at the end of the request, including ordinary failures; forced process termination or host failure may leave a private temporary directory behind.
+
 ## Security and limitations
 
-The module uses BookStack's content-export permission, visible-entity queries, CSRF protection and export rate limit. HTML is sanitized, and Pandoc runs with `--sandbox` in a private temporary directory. These are defense-in-depth measures, not a complete OS security boundary. External images, SVG, iframes and inline styles are omitted. Raster images embedded by BookStack are supported. Links wrapping images are removed; ordinary text hyperlinks are retained. Output may differ from the original HTML. The conversion timeout is 45 seconds; HTML and output limits are 48 MiB and 64 MiB respectively. Output is buffered in the browser. Review restricted content and resource limits before use with untrusted authors.
+The module uses BookStack's content-export permission, visible-entity queries, CSRF protection and export rate limit. HTML is sanitized, and Pandoc runs with `--sandbox` in a private temporary directory. Lua filters are not restricted by Pandoc's sandbox; only the module-owned filter is used, and it accepts only generated SHA-256 raster filenames in the private media directory. These are defense-in-depth measures, not a complete OS security boundary. External images, SVG, iframes and inline styles are omitted. Raster images embedded by BookStack are supported. Links wrapping images are removed; ordinary text hyperlinks are retained. Output may differ from the original HTML. The input HTML and output limits remain 48 MiB and 64 MiB respectively. Output is buffered in the browser. Review restricted content and resource limits before use with untrusted authors.
 
 ## Uninstall
 
-Move `bookstack-docx-export` out of the active theme's `modules/` directory, then run `php artisan view:clear` if necessary. No database changes or module-specific settings need to be removed.
+Move `bookstack-docx-export` out of the active theme's `modules/` directory, then run `php artisan view:clear` if necessary. No database changes are made. Remove the optional `DOCX_EXPORT_*` environment values if you no longer need them.
 
 ## Development
 
-Run `php tests/safe-html.php` and `php tests/headings.php --pandoc` and `php tests/links.php --pandoc` with PHP DOM, ZipArchive and Pandoc and lint the PHP source files with `php -l`. Build an installation ZIP with `python3 scripts/package.py`. The module manifest is at the ZIP root.
+Run `php tests/safe-html.php`, `php tests/headings.php --pandoc`, `php tests/links.php --pandoc` and `php tests/media.php --pandoc` with PHP DOM, ZipArchive and a compatible Pandoc, and lint the PHP source files with `php -l`. Build an installation ZIP with `python3 scripts/package.py`. The module manifest is at the ZIP root. See [RELEASING.md](https://github.com/avmaksimov/bookstack-export-docx/blob/main/RELEASING.md) for automatic tagged releases.
 
 The security integration test, `tests/security.php`, checks real HTTP requests, access controls, exclusion of restricted content from exported documents, authentication and CSRF.
 

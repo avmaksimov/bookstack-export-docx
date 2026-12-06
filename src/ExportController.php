@@ -6,12 +6,15 @@ use BookStack\Entities\Queries\ChapterQueries;
 use BookStack\Entities\Queries\PageQueries;
 use BookStack\Exports\ExportFormatter;
 use BookStack\Http\Controller;
+use Symfony\Component\Process\Exception\ProcessTimedOutException;
 use Symfony\Component\Process\Process;
 use RuntimeException;
 use Throwable;
 
 require_once __DIR__ . '/Converter.php';
 require_once __DIR__ . '/Toc.php';
+require_once __DIR__ . '/Media.php';
+require_once __DIR__ . '/Limits.php';
 
 final class ExportController extends Controller
 {
@@ -34,12 +37,39 @@ final class ExportController extends Controller
     {
         $binary = Registry::binary();
         abort_unless($binary !== null, 503, Registry::text('missing'));
-        $formatter = app(ExportFormatter::class);
-        $dir = sys_get_temp_dir() . '/bs-docx-export-' . bin2hex(random_bytes(16));
-        if (!mkdir($dir, 0700)) {
-            abort(500);
+        // The application-owned storage directory is shared by PHP workers.
+        // Do not unlink the lock file: another worker may already have it open.
+        $lock = @fopen(storage_path('framework/bs-docx-export.lock'), 'c');
+        if ($lock === false) {
+            logger()->warning('DOCX Export failed', ['stage' => 'lock']);
+            abort(503, Registry::text('export_failed'));
         }
+        if (!flock($lock, LOCK_EX | LOCK_NB)) {
+            fclose($lock);
+            abort(429, Registry::text('busy'));
+        }
+
+        $started = hrtime(true);
+        $dir = null;
+        $process = null;
+        $stage = 'prepare';
+        $status = 500;
+        $message = 'export_failed';
+        $metrics = ['entity_type' => $type, 'timeout_seconds' => Limits::timeout(), 'heap_mib' => Limits::heapMiB()];
         try {
+            $candidate = sys_get_temp_dir() . '/bs-docx-export-' . bin2hex(random_bytes(16));
+            if (!mkdir($candidate, 0700)) {
+                throw new RuntimeException('Cannot create export directory');
+            }
+            $dir = $candidate;
+            // Also covers PHP fatal errors and ordinary request shutdown; SIGKILL
+            // or host failure may still leave a private directory behind.
+            register_shutdown_function(static function () use ($dir): void {
+                if (is_dir($dir)) {
+                    Media::cleanup($dir);
+                }
+            });
+            $formatter = app(ExportFormatter::class);
             $contained = match ($type) {
                 'book' => $formatter->bookToContainedHtml($entity),
                 'chapter' => $formatter->chapterToContainedHtml($entity),
@@ -60,40 +90,69 @@ final class ExportController extends Controller
                 $pages[(int) $page->id] = ['url' => $page->getUrl(), 'permalink' => $page->getPermalink()];
             }
             $html = SafeHtml::fromContained($contained, $entity->name, $type, $pages);
+            unset($contained, $visiblePages, $pages);
+            $metrics['original_html_bytes'] = strlen($html);
+            $stage = 'media';
+            $media = Media::prepare($html, $dir);
+            unset($html);
+            $metrics['html_bytes'] = strlen($media['html']);
+            $metrics['image_references'] = $media['references'];
+            $metrics['unique_images'] = $media['unique'];
+            $metrics['media_bytes'] = $media['bytes'];
             $input = $dir . '/input.html';
             $output = $dir . '/output.docx';
-            if (file_put_contents($input, $html) === false) {
+            if (file_put_contents($input, $media['html']) !== $metrics['html_bytes'] || !chmod($input, 0600)) {
                 throw new RuntimeException('Cannot write export input');
             }
-            chmod($input, 0600);
-            $args = Converter::arguments($binary, $input, $output, $type);
+            unset($media);
+            $stage = 'convert';
+            $args = Converter::arguments($binary, $input, $output, $type, true, $metrics['heap_mib']);
             $process = new Process($args, $dir);
-            $process->setTimeout(45);
+            $process->setTimeout($metrics['timeout_seconds']);
             $process->disableOutput();
-            $process->mustRun();
-            if (!is_file($output) || filesize($output) === 0 || filesize($output) > 64 * 1024 * 1024) {
+            $conversionStarted = hrtime(true);
+            try {
+                $process->mustRun();
+            } finally {
+                $metrics['conversion_ms'] = (int) ((hrtime(true) - $conversionStarted) / 1000000);
+            }
+            $stage = 'output';
+            $metrics['output_bytes'] = is_file($output) ? filesize($output) : 0;
+            if (!$metrics['output_bytes'] || $metrics['output_bytes'] > 64 * 1024 * 1024) {
                 throw new RuntimeException('Invalid export output');
             }
+            $stage = 'toc';
             Toc::prepare($output, $type);
             clearstatcache(true, $output);
-            if (filesize($output) > 64 * 1024 * 1024) {
+            $metrics['output_bytes'] = filesize($output);
+            if (!$metrics['output_bytes'] || $metrics['output_bytes'] > 64 * 1024 * 1024) {
                 throw new RuntimeException('Invalid export output');
             }
+            $stage = 'download';
             $content = file_get_contents($output);
             if ($content === false) {
                 throw new RuntimeException('Cannot read export output');
             }
+            logger()->info('DOCX Export completed', $metrics + ['duration_ms' => (int) ((hrtime(true) - $started) / 1000000)]);
         } catch (Throwable $e) {
-            // Avoid logging document contents, converter arguments or credentials.
-            logger()->warning('DOCX Export failed', ['exception_type'=>get_class($e)]);
-            abort(500, Registry::text('export_failed'));
-        } finally {
-            foreach (glob($dir . '/*') ?: [] as $file) {
-                if (is_file($file)) {
-                    unlink($file);
-                }
+            if ($e instanceof ProcessTimedOutException) {
+                $status = 504;
+                $message = 'timeout';
             }
-            rmdir($dir);
+            // Avoid logging document contents, paths, converter arguments, stderr or credentials.
+            logger()->warning('DOCX Export failed', $metrics + [
+                'stage' => $stage,
+                'exception_type' => get_class($e),
+                'exit_code' => $process !== null && $process->isStarted() ? $process->getExitCode() : null,
+                'duration_ms' => (int) ((hrtime(true) - $started) / 1000000),
+            ]);
+            abort($status, Registry::text($message));
+        } finally {
+            if ($dir !== null) {
+                Media::cleanup($dir);
+            }
+            flock($lock, LOCK_UN);
+            fclose($lock);
         }
         return $this->createDownload()->directly($content, $slug . '.docx');
     }

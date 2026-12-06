@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.1.0
+
+- Optimized large book exports by moving validated raster images out of HTML into a private, deduplicated media directory before Pandoc conversion.
+- Preserved Pandoc sandbox mode and embedded images without adding any server-side office suite dependency.
+- Added a configurable Pandoc heap limit and conversion timeout, and prevented concurrent conversions on a single BookStack instance sharing application storage.
+- Added export diagnostics (timings, sizes and error stages) without logging document content or converter output.
+- Added localized messages for timeouts and busy exports.
+- Added clickable cached table-of-contents entries, while preserving the native updateable TOC. Page numbers still depend on the document editor.
+- Added regression tests for media extraction, sandbox restrictions, configuration limits and TOC bookmarks.
+
 ## 1.0.1
 
 - Improved the document heading hierarchy for page, chapter and book exports.

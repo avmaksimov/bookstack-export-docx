@@ -8,7 +8,7 @@
         <progress style="width: 100%;" aria-label="{{ \DocxExport\Registry::text('generating') }}"></progress>
         <span>{{ \DocxExport\Registry::text('generating') }}</span>
     </div>
-    <p data-docx-error class="text-small" role="alert" hidden>{{ \DocxExport\Registry::text('export_failed') }}</p>
+    <p data-docx-error class="text-small" role="alert" data-default="{{ \DocxExport\Registry::text('export_failed') }}" data-busy="{{ \DocxExport\Registry::text('busy') }}" data-timeout="{{ \DocxExport\Registry::text('timeout') }}" hidden>{{ \DocxExport\Registry::text('export_failed') }}</p>
 </div>
 <script nonce="{{ $cspNonce ?? '' }}">
 (() => {
@@ -28,6 +28,7 @@
         if (busy) return;
         busy = true;
         error.hidden = true;
+        error.textContent = error.dataset.default;
         progress.hidden = false;
         trigger.setAttribute('aria-disabled', 'true');
         const toggle = document.querySelector('#export-menu button[aria-expanded="true"]');
@@ -39,7 +40,11 @@
             const response = await fetch(form.action, {
                 method: 'POST', body: new FormData(form), credentials: 'same-origin', redirect: 'error'
             });
-            if (!response.ok) throw new Error('Export failed');
+            if (!response.ok) {
+                if (response.status === 429) error.textContent = error.dataset.busy;
+                if (response.status === 504) error.textContent = error.dataset.timeout;
+                throw new Error('Export failed');
+            }
             const blob = await response.blob();
             const signature = new Uint8Array(await blob.slice(0, 4).arrayBuffer());
             if (signature.length !== 4 || signature[0] !== 80 || signature[1] !== 75 || signature[2] !== 3 || signature[3] !== 4) {

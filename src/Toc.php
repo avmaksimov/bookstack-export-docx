@@ -7,7 +7,7 @@ use DOMXPath;
 use RuntimeException;
 use ZipArchive;
 
-/** Seed Pandoc's native TOC field so Writer imports it as an updateable index. */
+/** Seed Pandoc's native TOC field with immediately usable internal links. */
 final class Toc
 {
     private const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
@@ -30,6 +30,16 @@ final class Toc
             $xp = new DOMXPath($doc);
             $xp->registerNamespace('w', self::W);
             $controls = $xp->query('//w:body/w:sdt[w:sdtContent//w:instrText[starts-with(normalize-space(.), "TOC ")]]');
+            // Avoid collisions with Pandoc's existing bookmarks and BookStack links.
+            $usedNames = [];
+            $nextId = 0;
+            foreach ($xp->query('//w:bookmarkStart/@w:name') as $name) {
+                $usedNames[strtolower($name->value)] = true;
+            }
+            foreach ($xp->query('//w:bookmarkStart/@w:id | //w:bookmarkEnd/@w:id') as $id) {
+                $nextId = max($nextId, (int) $id->value + 1);
+            }
+            $sequence = 0;
             $entries = [];
             foreach ($xp->query('//w:body//w:p[w:pPr/w:pStyle]') as $p) {
                 $style = $xp->evaluate('string(w:pPr/w:pStyle/@w:val)', $p);
@@ -40,9 +50,20 @@ final class Toc
                 foreach ($xp->query('.//w:t', $p) as $t) {
                     $text .= $t->textContent;
                 }
-                if (trim($text) !== '') {
-                    $entries[] = [(int) $m[1], $text];
+                if (trim($text) === '') {
+                    continue;
                 }
+                do {
+                    $anchor = '_bs_toc_' . (++$sequence);
+                } while (isset($usedNames[strtolower($anchor)]));
+                $usedNames[strtolower($anchor)] = true;
+                $id = (string) $nextId++;
+                $start = self::element($p, 'bookmarkStart', ['id' => $id, 'name' => $anchor]);
+                // Put the start after paragraph properties, before any heading runs.
+                $properties = $xp->query('w:pPr', $p)->item(0);
+                $p->insertBefore($start, $properties ? $properties->nextSibling : $p->firstChild);
+                self::element($p, 'bookmarkEnd', ['id' => $id]);
+                $entries[] = [(int) $m[1], $text, $anchor];
             }
             if ($controls->length === 0 && !$entries) {
                 return;
@@ -59,7 +80,7 @@ final class Toc
                 while ($content->firstChild) {
                     $content->removeChild($content->firstChild);
                 }
-                foreach ($entries as $i => [$level, $text]) {
+                foreach ($entries as $i => [$level, $text, $anchor]) {
                     $p = self::element($content, 'p');
                     $pr = self::element($p, 'pPr');
                     self::element($pr, 'pStyle', ['val' => 'TOC' . $level]);
@@ -70,7 +91,10 @@ final class Toc
                         $instruction->appendChild($doc->createTextNode(' TOC \\o "1-6" \\h \\z \\u '));
                         self::element(self::element($p, 'r'), 'fldChar', ['fldCharType' => 'separate']);
                     }
-                    $t = self::element(self::element($p, 'r'), 't');
+                    $link = self::element($p, 'hyperlink', ['anchor' => $anchor, 'history' => '1']);
+                    $run = self::element($link, 'r');
+                    self::element(self::element($run, 'rPr'), 'rStyle', ['val' => 'Hyperlink']);
+                    $t = self::element($run, 't');
                     $t->setAttributeNS('http://www.w3.org/XML/1998/namespace', 'xml:space', 'preserve');
                     $t->appendChild($doc->createTextNode($text));
                     if ($i === count($entries) - 1) {
@@ -82,8 +106,7 @@ final class Toc
                 self::prepareStyles($zip);
                 self::requestFieldUpdate($zip);
             }
-            // Page numbers and active TOC hyperlinks are calculated by the editor.
-            // The cached heading text makes the field importable by LibreOffice.
+            // Cached links work without pagination; the editor computes page numbers.
             $result = $doc->saveXML();
             if ($result === false || !$zip->addFromString('word/document.xml', $result)) {
                 throw new RuntimeException('Cannot write DOCX TOC');
