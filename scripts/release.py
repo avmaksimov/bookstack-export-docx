@@ -13,13 +13,16 @@ ROOT = Path(__file__).resolve().parents[1]
 VERSION = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 
 
-def release_notes(tag):
+def release_info(tag):
     if not VERSION.fullmatch(tag):
         raise ValueError(f"Expected a stable version tag vX.Y.Z, got {tag!r}")
     version = tag[1:]
     manifest = json.loads((ROOT / 'bookstack-module.json').read_text(encoding='utf-8'))
     if manifest.get('version') != version:
         raise ValueError(f"Tag {tag} does not match manifest version {manifest.get('version')!r}")
+    name = manifest.get('name')
+    if not isinstance(name, str) or not name.strip() or any(ord(c) < 32 for c in name):
+        raise ValueError('Manifest must contain a non-empty single-line module name')
     changelog = (ROOT / 'CHANGELOG.md').read_text(encoding='utf-8')
     headings = list(re.finditer(r'^##[ \t]+([^\n]+)$', changelog, re.MULTILINE))
     indices = [i for i, h in enumerate(headings) if h.group(1).strip() == version]
@@ -28,9 +31,20 @@ def release_notes(tag):
     i = indices[0]
     end = headings[i + 1].start() if i + 1 < len(headings) else len(changelog)
     notes = changelog[headings[i].end():end].strip()
+    # The optional summary is separate from the notes and is never shell-evaluated.
+    first, _, rest = notes.partition('\n')
+    title = f'{name.strip()} {tag}'
+    if first.startswith('Release title:'):
+        summary = first.removeprefix('Release title:').strip()
+        if not summary or any(ord(c) < 32 for c in summary):
+            raise ValueError(f'Invalid release title in CHANGELOG.md section {version}')
+        title += f' - {summary}'
+        notes = rest.strip()
+    if len(title) > 200:
+        raise ValueError('Release title exceeds 200 characters')
     if not notes:
         raise ValueError(f"CHANGELOG.md section {version} is empty")
-    return notes + '\n'
+    return title, notes + '\n'
 
 
 def validate_archive(path):
@@ -74,8 +88,9 @@ def main():
     args = parser.parse_args()
     if not re.fullmatch(r'bookstack-[a-z0-9-]+\.zip', args.archive):
         parser.error('Invalid archive filename')
-    notes = release_notes(args.tag)
+    title, notes = release_info(args.tag)
     print(f'Validated version and changelog: {args.tag}')
+    print(f'Release title: {title}')
     if args.check_only:
         return
     dist = ROOT / 'dist'
@@ -85,11 +100,13 @@ def main():
     archive.unlink(missing_ok=True)
     (dist / (args.archive + '.sha256')).unlink(missing_ok=True)
     (dist / 'release-notes.md').unlink(missing_ok=True)
+    (dist / 'release-title.txt').unlink(missing_ok=True)
     subprocess.run([sys.executable, str(ROOT / 'scripts/package.py')], cwd=ROOT, check=True)
     validate_archive(archive)
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     (dist / (args.archive + '.sha256')).write_text(f'{digest}  {archive.name}\n', encoding='utf-8')
     (dist / 'release-notes.md').write_text(notes, encoding='utf-8')
+    (dist / 'release-title.txt').write_text(title + '\n', encoding='utf-8')
     print(f'{digest}  {archive.name}')
 
 

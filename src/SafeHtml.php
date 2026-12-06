@@ -100,6 +100,18 @@ final class SafeHtml
                 $attrs .= ' ' . $name . '="' . $node->getAttribute($name) . '"';
             }
         }
+        if (in_array($tag, ['td', 'th'], true)) {
+            $alignment = strtolower(trim($node->getAttribute('align')));
+            foreach (['left', 'center', 'right'] as $value) {
+                if (in_array('align-' . $value, preg_split('/\s+/', trim($node->getAttribute('class'))), true)) {
+                    $alignment = $value;
+                    break;
+                }
+            }
+            if (in_array($alignment, ['left', 'center', 'right'], true)) {
+                $attrs .= ' align="' . $alignment . '"';
+            }
+        }
         // Only a validated numeric column width may survive CSS sanitization.
         if ($tag === 'col' && preg_match('/^width:(?:100\.000000|[0-9]{1,2}\.[0-9]{6})%$/D', $node->getAttribute('style'))) {
             $attrs .= ' style="' . $node->getAttribute('style') . '"';

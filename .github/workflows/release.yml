@@ -45,6 +45,7 @@ jobs:
           php tests/lock.php
           php tests/safe-html.php
           php tests/layout.php --pandoc
+          php tests/docx-layout.php
           php tests/headings.php --pandoc
           php tests/links.php --pandoc
           php tests/media.php --pandoc
@@ -86,5 +87,5 @@ jobs:
             --verify-tag \
             --prerelease \
             --latest=false \
-            --title "$GITHUB_REF_NAME" \
+            --title "$(cat dist/release-title.txt)" \
             --notes-file dist/release-notes.md

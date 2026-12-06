@@ -71,6 +71,17 @@ final class Layout
         if ($editor->hasAttribute('id')) {
             $pre->setAttribute('id', $editor->getAttribute('id'));
         }
+        // Only retain an explicitly declared language; never guess from code text.
+        foreach ([$editor, $scroller, $content] as $source) {
+            $language = $source->getAttribute('data-language');
+            if ($language === '' && preg_match('/(?:^|\s)language-([a-zA-Z0-9_+-]{1,32})(?:\s|$)/D', $source->getAttribute('class'), $match)) {
+                $language = $match[1];
+            }
+            if (preg_match('/^[a-zA-Z0-9_+-]{1,32}$/D', $language)) {
+                $code->setAttribute('class', 'language-' . $language);
+                break;
+            }
+        }
         $code->appendChild($doc->createTextNode(implode("\n", $lines)));
         $pre->appendChild($code);
         $editor->parentNode->replaceChild($pre, $editor);

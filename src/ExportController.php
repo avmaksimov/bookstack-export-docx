@@ -13,6 +13,7 @@ use Throwable;
 
 require_once __DIR__ . '/Converter.php';
 require_once __DIR__ . '/Toc.php';
+require_once __DIR__ . '/DocxLayout.php';
 require_once __DIR__ . '/Media.php';
 require_once __DIR__ . '/Limits.php';
 require_once __DIR__ . '/ExportLock.php';
@@ -122,6 +123,8 @@ final class ExportController extends Controller
             if (!$metrics['output_bytes'] || $metrics['output_bytes'] > 64 * 1024 * 1024) {
                 throw new RuntimeException('Invalid export output');
             }
+            $stage = 'layout';
+            DocxLayout::prepare($output);
             $stage = 'toc';
             Toc::prepare($output, $type);
             clearstatcache(true, $output);

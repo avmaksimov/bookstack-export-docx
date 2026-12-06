@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.3
+
+Release title: Improved Table and Image Layout
+
+- Fit inline pictures within table cells with a defined grid, preserving their aspect ratio and embedded media; reduce padding in narrow cells.
+- Preserve explicit horizontal alignment of table cells and recognized CodeMirror language hints.
+- Keep compact table rows together where supported by the document editor; allow long rows to split normally.
+- Generate descriptive pre-release titles from the module name, version and optional changelog summary.
+- Add regression coverage for table image geometry, row splitting and language hints.
+
 ## 1.2.2
 
 - Preserve explicit table column proportions and percentage table widths where complete column widths are available; keep row heights automatic.

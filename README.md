@@ -96,9 +96,9 @@ Chapter and book exports include a native Word table of contents (levels 1–6) 
 | Subscript / superscript | `sub`, `sup` | Subscript / superscript |
 | Highlight | `mark` | Text highlighting |
 | Bullet / ordered list | `ul`, `ol` | Editable list |
-| Table | `table`, `colgroup`, `col` | Editable table with explicit column proportions where supported |
+| Table | `table`, `colgroup`, `col` | Editable table with explicit column proportions and cell alignment where supported |
 | Blockquote | `blockquote` | Block Text |
-| Code block | `pre`, `code`, saved CodeMirror markup | Source Code |
+| Code block | `pre`, `code`, saved CodeMirror markup | Source Code; explicit supported language hints enable highlighting |
 | Inline code | `code` | Verbatim Char |
 | Web and email links | `a` | Hyperlink |
 | Supported embedded raster image | `img` | Embedded image without hyperlink |
@@ -114,6 +114,8 @@ Links to pages included in the exported document, including BookStack permanent 
 ## Large exports and optional settings
 
 Validated embedded raster images are extracted into a private temporary directory and deduplicated by SHA-256. A module-owned Lua filter loads only the generated media paths into Pandoc's media bag. This avoids passing large Base64 image strings to the Pandoc HTML parser. Images remain embedded in the resulting DOCX and do not require access to BookStack or an external server.
+
+Inline images in top-level tables with a usable column grid are scaled down to fit the cell, without upscaling or re-encoding. Narrow cells receive smaller horizontal margins when no explicit margins are set. Short rows are marked to stay together using a conservative size heuristic; long rows may split. Actual pagination depends on the editor. Nested or auto-sized tables may still need manual adjustment.
 
 PNG (including draw.io diagrams), JPEG/JPG and GIF are preserved without re-encoding. WebP and AVIF are converted to PNG with PHP GD for broader Office compatibility, retaining dimensions and transparency where supported by the decoder. Identical sources are converted only once. Animation playback, color profiles and high-bit-depth fidelity are not guaranteed; animated WebP/AVIF that cannot be decoded by GD cause an export error. Missing codec support, failed conversion or a converted PNG exceeding 12 MiB also causes an export error rather than silently dropping the image. Existing image limits of 12 MiB per source and 40 million pixels remain; unique prepared media is limited to 64 MiB in total.
 

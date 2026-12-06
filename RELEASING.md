@@ -3,7 +3,7 @@
 Release automation runs only when a new `vX.Y.Z` Git tag is pushed. A normal branch push does not publish a release.
 
 1. Update `bookstack-module.json` to the desired version (without the `v` prefix).
-2. Add exactly one non-empty `## X.Y.Z` section to `CHANGELOG.md` in English. Its contents will be the release notes.
+2. Add exactly one non-empty `## X.Y.Z` section to `CHANGELOG.md` in English. Its contents will be the release notes. Optionally begin the section with `Release title: Short description` on a separate line, followed by a blank line and the actual notes. The published title is `<module name> vX.Y.Z - Short description`, or `<module name> vX.Y.Z` without a summary. The title line is not included in the release notes.
 3. If runtime files or directories are added, check the explicit inclusion list in `scripts/package.py`. Tests, screenshots, examples, workflow files and the changelog are not installation assets. Local configuration is never packaged; include shipped defaults if applicable.
 4. Commit and push your changes. Then create and push a new tag, for example:
 
@@ -14,7 +14,7 @@ Release automation runs only when a new `vX.Y.Z` Git tag is pushed. A normal bra
 
 GitHub Actions validates the tag and changelog, runs the standalone tests, builds the installation ZIP using `scripts/package.py`, validates its contents and publishes the ZIP plus its SHA-256 checksum as a **pre-release**, not as the latest stable release. No local Python, Pandoc, browser or personal access token is required for automated publishing. The repository must allow GitHub Actions and the workflow's `contents: write` permission.
 
-Check the **Actions** tab for errors. If validation or tests fail, no release is published. Do not move or recreate already published version tags (including pre-releases); fix the problem and use a new version/tag if needed. The workflow never updates or overwrites an existing release. Previously published releases are not rebuilt when automation is added.
+Check the **Actions** tab for errors. If validation or tests fail, no release is published. Do not move or recreate pushed version tags, including failed builds and pre-releases; fix the problem and use a new patch version/tag. The workflow never updates or overwrites an existing release. Previously published releases are not rebuilt when automation is added.
 
 ## Acceptance and promotion
 
