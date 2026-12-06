@@ -9,6 +9,7 @@ use RuntimeException;
 
 require_once __DIR__ . '/Headings.php';
 require_once __DIR__ . '/Links.php';
+require_once __DIR__ . '/Layout.php';
 
 /** Rebuild HTML using an explicit element and attribute allowlist. */
 final class SafeHtml
@@ -35,6 +36,7 @@ final class SafeHtml
         if (!$body) {
             throw new RuntimeException('Export HTML has no body');
         }
+        Layout::normalize($body);
         if ($pages) {
             Links::rewrite($body, $type, $pages);
         }
@@ -97,6 +99,10 @@ final class SafeHtml
             if ($node->hasAttribute($name) && preg_match('/^[0-9]{1,4}$/D', $node->getAttribute($name))) {
                 $attrs .= ' ' . $name . '="' . $node->getAttribute($name) . '"';
             }
+        }
+        // Only a validated numeric column width may survive CSS sanitization.
+        if ($tag === 'col' && preg_match('/^width:(?:100\.000000|[0-9]{1,2}\.[0-9]{6})%$/D', $node->getAttribute('style'))) {
+            $attrs .= ' style="' . $node->getAttribute('style') . '"';
         }
         if ($tag === 'a' && $node->getElementsByTagName('img')->length === 0) {
             // Do not export the clickable wrapper around an image.

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.2
+
+- Preserve explicit table column proportions and percentage table widths where complete column widths are available; keep row heights automatic.
+- Normalize saved CodeMirror editor markup into standard code blocks without line-number gutters or editor controls.
+- Preserve ordinary code blocks and explicitly marked table headers; add layout and DOCX regression tests.
+
 ## 1.2.1
 
 - Fixed DOCX exports on installations with read-only application storage directories, including LinuxServer.io Docker.
@@ -19,14 +25,14 @@
 - Added clickable cached table-of-contents entries, while preserving the native updateable TOC. Page numbers still depend on the document editor.
 - Added regression tests for media extraction, sandbox restrictions, configuration limits and TOC bookmarks.
 
-## 1.0.1
+## 1.1 (module version 1.0.1)
 
 Published under tag `v1.1`.
 
 - Improved the document heading hierarchy for page, chapter and book exports.
 - Added native Word tables of contents and improved internal document links and bookmarks.
 
-## 1.0.0
+## 1.0 (module version 1.0.0)
 
 Published under tag `v1.0`.
 

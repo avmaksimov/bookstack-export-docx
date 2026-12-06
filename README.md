@@ -96,14 +96,16 @@ Chapter and book exports include a native Word table of contents (levels 1–6) 
 | Subscript / superscript | `sub`, `sup` | Subscript / superscript |
 | Highlight | `mark` | Text highlighting |
 | Bullet / ordered list | `ul`, `ol` | Editable list |
-| Table | `table` | Editable table |
+| Table | `table`, `colgroup`, `col` | Editable table with explicit column proportions where supported |
 | Blockquote | `blockquote` | Block Text |
-| Code block | `pre`, `code` | Source Code |
+| Code block | `pre`, `code`, saved CodeMirror markup | Source Code |
 | Inline code | `code` | Verbatim Char |
 | Web and email links | `a` | Hyperlink |
 | Supported embedded raster image | `img` | Embedded image without hyperlink |
 
 Appearance depends on Pandoc and the document editor. Custom HTML/CSS and callout styling are not guaranteed to be reproduced. Heading normalization relies on the native BookStack export layout.
+
+Complete column width sets in percent or pixels are normalized to relative DOCX widths, scaled to the explicit percentage table width if present. Incomplete, mixed-unit or spanned column definitions fall back to Pandoc defaults. Row heights remain automatic; page orientation is unchanged. Explicit table headers are retained, but ordinary rows are not guessed to be headers. Saved CodeMirror blocks with recognizable complete line markup are converted to plain editable code without editor controls; ordinary syntax-highlighted code blocks are unchanged.
 
 ### Links and bookmarks
 
@@ -128,7 +130,7 @@ A nonblocking filesystem lock in a private directory under PHP's temporary direc
 
 ## Security and limitations
 
-The module uses BookStack's content-export permission, visible-entity queries, CSRF protection and export rate limit. HTML is sanitized, and Pandoc runs with `--sandbox` in a private temporary directory. Lua filters are not restricted by Pandoc's sandbox; only the module-owned filter is used, and it accepts only generated SHA-256 raster filenames in the private media directory. These are defense-in-depth measures, not a complete OS security boundary. External images, SVG, iframes and inline styles are omitted. Raster images embedded by BookStack are supported. Links wrapping images are removed; ordinary text hyperlinks are retained. Output may differ from the original HTML. The input HTML and output limits remain 48 MiB and 64 MiB respectively. Output is buffered in the browser. Review restricted content and resource limits before use with untrusted authors.
+The module uses BookStack's content-export permission, visible-entity queries, CSRF protection and export rate limit. HTML is sanitized, and Pandoc runs with `--sandbox` in a private temporary directory. Lua filters are not restricted by Pandoc's sandbox; only the module-owned filter is used, and it accepts only generated SHA-256 raster filenames in the private media directory. These are defense-in-depth measures, not a complete OS security boundary. External images, SVG, iframes and arbitrary inline styles are omitted. Only validated numeric column widths are reconstructed. Raster images embedded by BookStack are supported. Links wrapping images are removed; ordinary text hyperlinks are retained. Output may differ from the original HTML. The input HTML and output limits remain 48 MiB and 64 MiB respectively. Output is buffered in the browser. Review restricted content and resource limits before use with untrusted authors.
 
 ## Uninstall
 

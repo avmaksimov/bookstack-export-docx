@@ -44,6 +44,7 @@ jobs:
           find src lang tests -type f -name '*.php' -print0 | xargs -0 -r -n 1 php -l
           php tests/lock.php
           php tests/safe-html.php
+          php tests/layout.php --pandoc
           php tests/headings.php --pandoc
           php tests/links.php --pandoc
           php tests/media.php --pandoc
