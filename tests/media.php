@@ -83,7 +83,26 @@ try {
         $fixtureXp = new DOMXPath($fixtureDoc);
         $w = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
         $fixtureXp->registerNamespace('w', $w);
-        $firstBookmark = $fixtureXp->query('//w:bookmarkStart[@w:name!="existing-anchor"]')->item(0);
+        // Capture the actual target before TOC processing. Pandoc versions use
+        // different bookmark names, so compare the link and its destination.
+        $originalLinks = $fixtureXp->query('//w:hyperlink[@w:anchor][not(ancestor::w:sdtContent)]');
+        check($originalLinks->length === 1, 'Original internal link in fixture');
+        $originalLink = $originalLinks->item(0);
+        check(textOf($fixtureXp, $originalLink) === 'Existing link', 'Original link text');
+        $originalAnchor = $originalLink->getAttributeNS($w, 'anchor');
+        check($originalAnchor !== '', 'Original link has a target');
+        $originalBookmark = null;
+        $firstBookmark = null;
+        foreach ($fixtureXp->query('//w:bookmarkStart') as $bookmark) {
+            $bookmarkName = $bookmark->getAttributeNS($w, 'name');
+            if ($bookmarkName === $originalAnchor) {
+                $originalBookmark = $bookmark;
+            } elseif ($bookmarkName === '_bs_toc_1' || $firstBookmark === null) {
+                $firstBookmark = $bookmark;
+            }
+        }
+        check($originalBookmark instanceof DOMElement, 'Original bookmark exists');
+        $originalId = $originalBookmark->getAttributeNS($w, 'id');
         check($firstBookmark instanceof DOMElement, 'Bookmark collision fixture');
         $firstBookmark->setAttributeNS($w, 'w:name', '_bs_toc_1');
         check($fixture->addFromString('word/document.xml', $fixtureDoc->saveXML()), 'Write bookmark fixture');
@@ -131,7 +150,13 @@ try {
             check(textOf($xp, $heading) === textOf($xp, $link), 'TOC text matches target');
         }
         check($xp->query('//w:instrText[starts-with(normalize-space(.), "TOC ")]')->length === 1, 'Native TOC field preserved');
-        check($xp->query('//w:hyperlink[@w:anchor="existing-anchor"][not(ancestor::w:sdtContent)]')->length === 1, 'Original internal link preserved');
+        $originalLinks = $xp->query('//w:hyperlink[@w:anchor][not(ancestor::w:sdtContent)]');
+        check($originalLinks->length === 1, 'Original internal link preserved');
+        $originalLink = $originalLinks->item(0);
+        check(textOf($xp, $originalLink) === 'Existing link', 'Original link text preserved');
+        check($originalLink->getAttributeNS($w, 'anchor') === $originalAnchor, 'Original link destination preserved');
+        $originalBookmark = $names[strtolower($originalAnchor)] ?? null;
+        check($originalBookmark instanceof DOMElement && $originalBookmark->getAttributeNS($w, 'name') === $originalAnchor && $originalBookmark->getAttributeNS($w, 'id') === $originalId, 'Original bookmark preserved');
         echo "Optimized DOCX and clickable TOC: OK\n";
         // Bypass the sanitizer deliberately to test the filter itself. It must not read arbitrary paths.
         foreach (['../secret.png', 'file:///etc/passwd', 'https://example.org/a.png', 'media/'.str_repeat('a',64).'.svg', 'media/'.str_repeat('b',64).'.png'] as $bad) {
