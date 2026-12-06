@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.1.0
+## 1.2.0
 
 - Added AVIF support and PNG normalization of WebP/AVIF for Office compatibility; original PNG, JPEG and GIF files (including draw.io PNG diagrams) remain unchanged.
 - Added regression coverage for all native BookStack raster image formats, image deduplication and embedded DOCX media.
