@@ -30,7 +30,10 @@ $markup .= <<<'HTML'
 <div class="cm-editor"><p>UNRECOGNIZED-CONTENT</p></div>
 HTML;
 $code = "Тип правила: \"Для порта\".\n\n    a < b && x\nИмя";
-$out = SafeHtml::fromContained('<html><body>' . $markup . '</body></html>', 'Layout test', 'page');
+// Match the native BookStack page export wrapper and title expected by Headings.
+$html = '<html><body><div class="page-content" dir="auto"><div dir="auto">'
+    . '<h1 id="bkmrk-page-title">Layout test</h1>' . $markup . '</div></div></body></html>';
+$out = SafeHtml::fromContained($html, 'Layout test', 'page');
 foreach (['file://', 'height:', 'background:', 'UI-GUTTER', 'UI-ANNOUNCEMENT', 'UI-CURSOR', 'contenteditable'] as $bad) {
     check(!str_contains($out, $bad), 'Unsafe or unwanted HTML: ' . $bad);
 }
