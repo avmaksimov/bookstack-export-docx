@@ -490,7 +490,7 @@ final class DocxLayout
             && !$xp->query('.//w:t[normalize-space(translate(., " ", " ")) != ""] | .//w:br[@w:type and @w:type != "textWrapping"] | .//w:drawing | .//w:pict | .//w:object | .//w:fldChar | .//w:fldSimple | .//w:instrText | .//w:tab | .//w:hyperlink | .//w:footnoteReference | .//w:endnoteReference | .//w:sym', $p)->length;
     }
 
-    /** Fit consecutive standalone screenshots more compactly, not isolated diagrams. */
+    /** Compact spacing in standalone picture sequences without resizing. */
     private static function compactScreenshotSeries(DOMXPath $xp): bool
     {
         // Pandoc normally writes a single section, sometimes without geometry.
@@ -498,22 +498,7 @@ final class DocxLayout
         if ($sections->length > 1) {
             return false;
         }
-        $limit = 3000000;
-        $section = $sections->item(0);
-        if ($section) {
-            $pageHeight = $xp->evaluate('string(w:pgSz/@w:h)', $section);
-            $top = $xp->evaluate('string(w:pgMar/@w:top)', $section);
-            $bottom = $xp->evaluate('string(w:pgMar/@w:bottom)', $section);
-            if (preg_match('/^[0-9]+$/D', $pageHeight)
-                && preg_match('/^[0-9]+$/D', $top)
-                && preg_match('/^[0-9]+$/D', $bottom)) {
-                $height = (int)$pageHeight - (int)$top - (int)$bottom;
-                if ($height >= 5000) {
-                    $limit = (int)floor($height * 0.40 * self::EMU_PER_TWIP);
-                }
-            }
-        }
-        // Detect the entire series before modifying any picture dimensions.
+        // Preserve Pandoc display dimensions; compact paragraph layout only.
         // A short run of empty paragraphs is a visual separator, not a boundary.
         $series = [];
         $pictures = [];
@@ -543,17 +528,6 @@ final class DocxLayout
                 $transform = $xp->query('.//wp:inline//pic:spPr/a:xfrm/a:ext', $p)->item(0);
                 if (!$extent || !$transform) {
                     continue;
-                }
-                $cx = (int)$extent->getAttribute('cx');
-                $cy = (int)$extent->getAttribute('cy');
-                if ($cy > $limit && $cx > 0) {
-                    // A width floor can defeat the height cap for portrait images.
-                    $newWidth = max(1, (int)floor($cx * $limit / $cy));
-                    foreach ([$extent, $transform] as $size) {
-                        $size->setAttribute('cx', (string)$newWidth);
-                        $size->setAttribute('cy', (string)$limit);
-                    }
-                    $changed = true;
                 }
                 // A picture-only paragraph does not need its redundant soft
                 // breaks. Leave bookmarks, relationships and explicit breaks intact.

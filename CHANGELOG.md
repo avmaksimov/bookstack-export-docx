@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.9
+
+Release title: Preserve Original Image Sizes
+
+- Preserve Pandoc-generated body image dimensions instead of shrinking consecutive screenshots to reduce page count.
+- Retain screenshot paragraph splitting, spacing adjustments, explicit page breaks, bookmarks and existing table layout rules.
+- Document the image sizing and pagination policy in both READMEs and verify unchanged drawing extents in regression tests.
+
 ## 1.2.8
 
 Release title: Fix Space-Separated Screenshot Pagination

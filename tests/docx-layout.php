@@ -67,6 +67,17 @@ function dimensions(DOMXPath $xp, string $path): array {
     check($e instanceof DOMElement, 'Missing picture extent: ' . $path);
     return [(int) $e->getAttribute('cx'), (int) $e->getAttribute('cy')];
 }
+function bodyPictureExtents(DOMXPath $xp): array {
+    $sizes = [];
+    foreach ($xp->query('/w:document/w:body/w:p//wp:inline') as $inline) {
+        $picture = [];
+        foreach ($xp->query('./wp:extent | .//pic:spPr/a:xfrm/a:ext', $inline) as $size) {
+            $picture[] = [$size->getAttribute('cx'), $size->getAttribute('cy')];
+        }
+        $sizes[] = $picture;
+    }
+    return $sizes;
+}
 try {
     $input = $dir . '/input.html';
     $output = $dir . '/output.docx';
@@ -132,20 +143,7 @@ try {
     check($after->query($mixed . '//w:p[w:pPr/w:pStyle[@w:val="SourceCode"]]/w:pPr/w:pBdr/w:top')->length === 1, 'Missing code border in table');
     $screens = $after->query($body . '/w:p[count(.//wp:inline)=1 and w:pPr/w:spacing[@w:before="60" and @w:after="60"]]');
     check($screens->length === 2, 'Adjacent screenshot spacing not compacted');
-    $section = $after->query('//w:sectPr')->item(0);
-    $pageHeight = $after->evaluate('string(w:pgSz/@w:h)', $section);
-    $top = $after->evaluate('string(w:pgMar/@w:top)', $section);
-    $bottom = $after->evaluate('string(w:pgMar/@w:bottom)', $section);
-    $usable = (int)$pageHeight - (int)$top - (int)$bottom;
-    $expectedCap = $pageHeight !== '' && $top !== '' && $bottom !== '' && $usable >= 5000
-        ? max((int)floor($usable * 0.40 * 635), 3000000) : 3000000;
-    foreach ($screens as $screen) {
-        $size = $after->query('.//wp:inline/wp:extent', $screen)->item(0);
-        $cx = (int)$size->getAttribute('cx');
-        $cy = (int)$size->getAttribute('cy');
-        check($cy <= $expectedCap + 2, 'Screenshot remains too tall');
-        check(abs($cx / $cy - 1) < 0.001, 'Screenshot aspect ratio changed');
-    }
+    check(bodyPictureExtents($after) === bodyPictureExtents($before), 'Body picture dimensions changed');
     check($after->query('//wp:inline')->length === $before->query('//wp:inline')->length, 'Image occurrence count changed');
     check(!DocxLayout::adjust($afterDoc), 'Layout adjustment is not idempotent');
 
@@ -173,15 +171,13 @@ try {
                 $sect->appendChild($prop);
             }
         }
+        $vx->registerNamespace('pic', 'http://schemas.openxmlformats.org/drawingml/2006/picture');
+        $vx->registerNamespace('a', 'http://schemas.openxmlformats.org/drawingml/2006/main');
+        $originalExtents = bodyPictureExtents($vx);
         check(DocxLayout::adjust($variant), 'Variant not adjusted');
         $compact = $vx->query($body . '/w:p[count(.//wp:inline)=1 and w:pPr/w:spacing[@w:before="60" and @w:after="60"]]');
         check($compact->length === 2, 'Screenshot spacing missing in section variant');
-        $cap = $explicitGeometry ? 3048000 : 3000000;
-        foreach ($compact as $p) {
-            $size = $vx->query('.//wp:inline/wp:extent', $p)->item(0);
-            check(abs((int)$size->getAttribute('cy') - $cap) <= 2, 'Incorrect screenshot height for section variant');
-            check(abs((int)$size->getAttribute('cx') - (int)$size->getAttribute('cy')) <= 2, 'Square screenshot distorted');
-        }
+        check(bodyPictureExtents($vx) === $originalExtents, 'Section geometry changed body picture dimensions');
         check($vx->query($body . '/w:p[count(.//wp:inline)=2]')->length === 1, 'Small image group changed in variant');
         check(!DocxLayout::adjust($variant), 'Section variant adjustment is not idempotent');
     }
@@ -220,7 +216,11 @@ try {
         $bodyNode->insertBefore($node, $group);
     }
     $bodyNode->removeChild($group);
+    $vx->registerNamespace('pic', 'http://schemas.openxmlformats.org/drawingml/2006/picture');
+    $vx->registerNamespace('a', 'http://schemas.openxmlformats.org/drawingml/2006/main');
+    $originalExtents = bodyPictureExtents($vx);
     check(DocxLayout::adjust($variant), 'Separated screenshot series not adjusted');
+    check(bodyPictureExtents($vx) === $originalExtents, 'Separated screenshot dimensions changed');
     foreach ([$first, $second] as $p) {
         check($vx->query('./w:pPr/w:spacing[@w:before="60" and @w:after="60" and @w:lineRule="auto"]', $p)->length === 1, 'Separated screenshot spacing not compacted');
         check($vx->query('.//w:br', $p)->length === 0, 'Redundant soft break not removed');
@@ -281,14 +281,15 @@ try {
         }
         $sb->insertBefore($mixed, $sect);
     }
+    $originalExtents = bodyPictureExtents($sx);
     check(DocxLayout::adjust($spaceDoc), 'Space-separated screenshots were not adjusted');
+    check(bodyPictureExtents($sx) === $originalExtents, 'Space-separated screenshot dimensions changed');
     $singles = $sx->query('/w:document/w:body/w:p[count(.//wp:inline)=1]');
     check($singles->length === 5, 'Space-separated group did not split into five paragraphs');
     foreach ($singles as $p) {
         check($sx->query('./w:pPr/w:spacing[@w:before="60" and @w:after="60"]', $p)->length === 1, 'Screenshot spacing not compacted');
         $extent = $sx->query('.//wp:inline/wp:extent', $p)->item(0);
-        check((int)$extent->getAttribute('cy') === 3000000, 'Screenshot height not capped');
-        check(abs((int)$extent->getAttribute('cx') / (int)$extent->getAttribute('cy') - 5334000 / 4320000) < 0.00001, 'Screenshot aspect ratio changed');
+        check($extent->getAttribute('cx') === '5334000' && $extent->getAttribute('cy') === '4320000', 'Original screenshot size not preserved');
     }
     check($sx->query('/w:document/w:body/w:p[count(.//wp:inline)=5]')->length === 2, 'Mixed text or explicit break group was split');
     check($sx->query('//w:t[.="Keep this text"]')->length === 1, 'Mixed text lost');
