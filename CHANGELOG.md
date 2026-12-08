@@ -1,6 +1,16 @@
 # Changelog
 
+## 1.2.6
+
+Release title: Consistent Table Alignment and Compact Screenshots
+
+- Fix screenshot compaction when the generated DOCX lacks explicit page dimensions or margins; use a conservative fallback height and retain independent image paragraphs.
+- Test both explicit and missing page geometry without weakening existing checks.
+- Include the unpublished 1.2.5 improvements: individual cell alignment, fixed-grid cell widths, consistent icon size caps, subtle code block styling and compact screenshot sequences.
+
 ## 1.2.5
+
+Unpublished build (superseded by 1.2.6).
 
 Release title: Consistent Table Alignment and Compact Screenshots
 

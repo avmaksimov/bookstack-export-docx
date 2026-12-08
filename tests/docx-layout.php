@@ -133,17 +133,58 @@ try {
     $screens = $after->query($body . '/w:p[count(.//wp:inline)=1 and w:pPr/w:spacing[@w:before="60" and @w:after="60"]]');
     check($screens->length === 2, 'Adjacent screenshot spacing not compacted');
     $section = $after->query('//w:sectPr')->item(0);
-    $usable = (int)$after->evaluate('string(w:pgSz/@w:h)', $section)
-        - (int)$after->evaluate('string(w:pgMar/@w:top)', $section) - (int)$after->evaluate('string(w:pgMar/@w:bottom)', $section);
+    $pageHeight = $after->evaluate('string(w:pgSz/@w:h)', $section);
+    $top = $after->evaluate('string(w:pgMar/@w:top)', $section);
+    $bottom = $after->evaluate('string(w:pgMar/@w:bottom)', $section);
+    $usable = (int)$pageHeight - (int)$top - (int)$bottom;
+    $expectedCap = $pageHeight !== '' && $top !== '' && $bottom !== '' && $usable >= 5000
+        ? max((int)floor($usable * 0.40 * 635), 3000000) : 3000000;
     foreach ($screens as $screen) {
         $size = $after->query('.//wp:inline/wp:extent', $screen)->item(0);
         $cx = (int)$size->getAttribute('cx');
         $cy = (int)$size->getAttribute('cy');
-        check($cy <= max((int)floor($usable * 0.40 * 635), 3000000) + 2, 'Screenshot remains too tall');
+        check($cy <= $expectedCap + 2, 'Screenshot remains too tall');
         check(abs($cx / $cy - 1) < 0.001, 'Screenshot aspect ratio changed');
     }
     check($after->query('//wp:inline')->length === $before->query('//wp:inline')->length, 'Image occurrence count changed');
     check(!DocxLayout::adjust($afterDoc), 'Layout adjustment is not idempotent');
+
+    // Exercise both forms regardless of the Pandoc version's reference DOCX.
+    // Use the unprocessed output so the tests cover splitting and compaction.
+    foreach ([false, true] as $explicitGeometry) {
+        $variant = new DOMDocument();
+        check($variant->loadXML($beforeDoc->saveXML(), LIBXML_NONET), 'Cannot clone fixture');
+        $vx = new DOMXPath($variant);
+        $ns = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+        $vx->registerNamespace('w', $ns);
+        $vx->registerNamespace('wp', 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing');
+        $sect = $vx->query('/w:document/w:body/w:sectPr')->item(0);
+        check($sect instanceof DOMElement, 'Missing section fixture');
+        foreach (iterator_to_array($vx->query('./w:pgSz | ./w:pgMar', $sect)) as $prop) {
+            $sect->removeChild($prop);
+        }
+        if ($explicitGeometry) {
+            // Valid custom geometry, with usable height 12000 twips.
+            foreach (['pgSz'=>['w'=>'12240','h'=>'14880'], 'pgMar'=>['top'=>'1440','bottom'=>'1440','left'=>'1440','right'=>'1440','header'=>'720','footer'=>'720','gutter'=>'0']] as $name => $attrs) {
+                $prop = $variant->createElementNS($ns, 'w:' . $name);
+                foreach ($attrs as $key => $val) {
+                    $prop->setAttributeNS($ns, 'w:' . $key, $val);
+                }
+                $sect->appendChild($prop);
+            }
+        }
+        check(DocxLayout::adjust($variant), 'Variant not adjusted');
+        $compact = $vx->query($body . '/w:p[count(.//wp:inline)=1 and w:pPr/w:spacing[@w:before="60" and @w:after="60"]]');
+        check($compact->length === 2, 'Screenshot spacing missing in section variant');
+        $cap = $explicitGeometry ? 3048000 : 3000000;
+        foreach ($compact as $p) {
+            $size = $vx->query('.//wp:inline/wp:extent', $p)->item(0);
+            check(abs((int)$size->getAttribute('cy') - $cap) <= 2, 'Incorrect screenshot height for section variant');
+            check(abs((int)$size->getAttribute('cx') - (int)$size->getAttribute('cy')) <= 2, 'Square screenshot distorted');
+        }
+        check($vx->query($body . '/w:p[count(.//wp:inline)=2]')->length === 1, 'Small image group changed in variant');
+        check(!DocxLayout::adjust($variant), 'Section variant adjustment is not idempotent');
+    }
     echo "DOCX table geometry, header grouping, image alignment and pagination hints: OK\n";
 } finally {
     @unlink($dir . '/input.html');

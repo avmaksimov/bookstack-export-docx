@@ -469,13 +469,21 @@ final class DocxLayout
             return false;
         }
         $section = $sections->item(0);
-        $height = (int)$xp->evaluate('string(w:pgSz/@w:h)', $section)
-            - (int)$xp->evaluate('string(w:pgMar/@w:top)', $section)
-            - (int)$xp->evaluate('string(w:pgMar/@w:bottom)', $section);
-        if ($height < 5000) {
-            return false;
+        // Pandoc may emit an empty sectPr: the editor supplies page geometry.
+        // Missing attributes must not disable screenshot spacing. Use a
+        // conservative 3,000,000 EMU (~3.28 in) display-height cap in that case.
+        $pageHeight = $xp->evaluate('string(w:pgSz/@w:h)', $section);
+        $top = $xp->evaluate('string(w:pgMar/@w:top)', $section);
+        $bottom = $xp->evaluate('string(w:pgMar/@w:bottom)', $section);
+        $limit = 3000000;
+        if (preg_match('/^[0-9]+$/D', $pageHeight)
+            && preg_match('/^[0-9]+$/D', $top)
+            && preg_match('/^[0-9]+$/D', $bottom)) {
+            $height = (int)$pageHeight - (int)$top - (int)$bottom;
+            if ($height >= 5000) {
+                $limit = (int)floor($height * 0.40 * self::EMU_PER_TWIP);
+            }
         }
-        $limit = (int)floor($height * 0.40 * self::EMU_PER_TWIP);
         $eligible = static function (DOMElement $p) use ($xp): bool {
             return $p->namespaceURI === self::W && $p->localName === 'p'
                 && in_array($xp->evaluate('string(w:pPr/w:pStyle/@w:val)', $p), ['', 'Normal', 'BodyText', 'FirstParagraph', 'Figure'], true)
