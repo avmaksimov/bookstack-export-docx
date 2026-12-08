@@ -185,6 +185,51 @@ try {
         check($vx->query($body . '/w:p[count(.//wp:inline)=2]')->length === 1, 'Small image group changed in variant');
         check(!DocxLayout::adjust($variant), 'Section variant adjustment is not idempotent');
     }
+    // Real-world series may have trailing soft breaks, blank paragraphs and
+    // bookmarks between screenshots. Explicit page breaks must survive.
+    $variant = new DOMDocument();
+    check($variant->loadXML($beforeDoc->saveXML(), LIBXML_NONET), 'Cannot clone screenshot fixture');
+    $vx = new DOMXPath($variant);
+    $ns = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+    $vx->registerNamespace('w', $ns);
+    $vx->registerNamespace('wp', 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing');
+    $bodyNode = $vx->query($body)->item(0);
+    $group = $vx->query($body . '/w:p[count(.//wp:inline)=2]')->item(0);
+    $imageRuns = iterator_to_array($vx->query('./w:r[.//wp:inline]', $group));
+    check(count($imageRuns) === 2, 'Missing screenshot runs');
+    $make = static function (string $name, array $attributes = []) use ($variant, $ns): DOMElement {
+        $node = $variant->createElementNS($ns, 'w:' . $name);
+        foreach ($attributes as $key => $value) {
+            $node->setAttributeNS($ns, 'w:' . $key, $value);
+        }
+        return $node;
+    };
+    $first = $make('p');
+    $first->appendChild($imageRuns[0]->cloneNode(true));
+    $first->appendChild($make('r'))->appendChild($make('br'));
+    $blank = $make('p');
+    $blank->appendChild($make('bookmarkStart', ['id'=>'99999','name'=>'screenshot_separator']));
+    $blank->appendChild($make('r'))->appendChild($make('t'))->appendChild($variant->createTextNode("\u{00A0}"));
+    $blank->appendChild($make('bookmarkEnd', ['id'=>'99999']));
+    $second = $make('p');
+    $second->appendChild($imageRuns[1]->cloneNode(true));
+    $second->appendChild($make('r'))->appendChild($make('br'));
+    $pageBreak = $make('p');
+    $pageBreak->appendChild($make('r'))->appendChild($make('br', ['type'=>'page']));
+    foreach ([$first, $blank, $second, $pageBreak] as $node) {
+        $bodyNode->insertBefore($node, $group);
+    }
+    $bodyNode->removeChild($group);
+    check(DocxLayout::adjust($variant), 'Separated screenshot series not adjusted');
+    foreach ([$first, $second] as $p) {
+        check($vx->query('./w:pPr/w:spacing[@w:before="60" and @w:after="60" and @w:lineRule="auto"]', $p)->length === 1, 'Separated screenshot spacing not compacted');
+        check($vx->query('.//w:br', $p)->length === 0, 'Redundant soft break not removed');
+        check($vx->query('.//wp:inline', $p)->length === 1, 'Screenshot lost');
+    }
+    check($vx->query('./w:pPr/w:spacing[@w:line="20"]', $blank)->length === 1, 'Blank separator not compacted');
+    check($vx->query('./w:bookmarkStart[@w:name="screenshot_separator"] | ./w:bookmarkEnd[@w:id="99999"]', $blank)->length === 2, 'Separator bookmark lost');
+    check($vx->query('.//w:br[@w:type="page"]', $pageBreak)->length === 1, 'Explicit page break lost');
+    check(!DocxLayout::adjust($variant), 'Separated screenshot adjustment is not idempotent');
     echo "DOCX table geometry, header grouping, image alignment and pagination hints: OK\n";
 } finally {
     @unlink($dir . '/input.html');

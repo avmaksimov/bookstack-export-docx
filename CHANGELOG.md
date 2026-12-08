@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.7
+
+Release title: Compact Screenshot Sequences
+
+- Recognize standalone screenshot sequences separated by short blank paragraphs or soft line breaks, including bookmark-only separators.
+- Reduce redundant whitespace and remove the minimum display-width restriction when fitting tall screenshots.
+- Preserve explicit page breaks, bookmarks, image aspect ratios and embedded media.
+- Extend regression coverage for separated screenshot sequences and idempotence.
+
 ## 1.2.6
 
 Release title: Consistent Table Alignment and Compact Screenshots

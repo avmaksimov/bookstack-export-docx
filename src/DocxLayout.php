@@ -360,7 +360,7 @@ final class DocxLayout
     /** Split existing line-separated screenshot groups, never inline icons or mixed content. */
     private static function splitPictures(DOMXPath $xp, DOMElement $p): bool
     {
-        if ($xp->query('./w:pPr/w:sectPr | ./w:pPr/w:numPr | ./w:pPr/w:pageBreakBefore | .//wp:anchor | .//w:t[normalize-space(.) != ""]', $p)->length
+        if ($xp->query('./w:pPr/w:sectPr | ./w:pPr/w:numPr | ./w:pPr/w:pageBreakBefore | .//wp:anchor | .//w:t[normalize-space(translate(., " ", " ")) != ""]', $p)->length
             || $xp->query('.//wp:inline[.//pic:pic]', $p)->length < 2) {
             return false;
         }
@@ -388,11 +388,17 @@ final class DocxLayout
             $child = $children->item(0);
             if ($child->namespaceURI === self::W && $child->localName === 'br'
                 && in_array($child->getAttributeNS(self::W, 'type'), ['', 'textWrapping'], true)) {
-                if (count($group) !== 1) {
+                if (count($group) > 1) {
                     return false;
                 }
-                $groups[] = $group[0];
-                $group = [];
+                if ($group) {
+                    $groups[] = $group[0];
+                    $group = [];
+                }
+                continue;
+            }
+            if ($child->namespaceURI === self::W && $child->localName === 't'
+                && trim(str_replace("\u{00A0}", ' ', $child->textContent)) === '') {
                 continue;
             }
             if ($child->namespaceURI !== self::W || $child->localName !== 'drawing'
@@ -403,10 +409,12 @@ final class DocxLayout
             $large = $large && (int) $size->getAttribute('cx') >= 3000000;
             $group[] = $run;
         }
-        if (!$large || count($group) !== 1 || !$groups) {
+        if (!$large || count($group) > 1 || count($groups) + count($group) < 2) {
             return false;
         }
-        $groups[] = $group[0];
+        if ($group) {
+            $groups[] = $group[0];
+        }
         $pr = $xp->query('./w:pPr', $p)->item(0);
         foreach ($groups as $run) {
             $new = self::element($p, 'p');
@@ -452,77 +460,114 @@ final class DocxLayout
             foreach ($xp->query('.//w:t', $prev) as $t) {
                 $text .= $t->textContent;
             }
-            if (trim($text) !== '' && mb_strlen($text, 'UTF-8') <= 120) {
+            if (trim(str_replace("\u{00A0}", ' ', $text)) !== '' && mb_strlen($text, 'UTF-8') <= 120) {
                 $changed = self::paragraphProperty($xp, $prev, 'keepNext', ['val'=>'1']) || $changed;
             }
         }
         return $changed;
     }
 
-    /** Fit adjacent standalone screenshots more compactly, not isolated diagrams. */
+    /** Detect standalone pictures, allowing harmless whitespace and soft breaks. */
+    private static function screenshotParagraph(DOMXPath $xp, DOMElement $p): bool
+    {
+        return $p->namespaceURI === self::W && $p->localName === 'p'
+            && in_array($xp->evaluate('string(w:pPr/w:pStyle/@w:val)', $p), ['', 'Normal', 'BodyText', 'FirstParagraph', 'Figure'], true)
+            && !$xp->query('.//w:t[normalize-space(translate(., " ", " ")) != ""] | .//w:br[@w:type and @w:type != "textWrapping"] | .//w:tab | .//wp:anchor | .//w:fldChar | .//w:fldSimple | .//w:instrText | ./w:pPr/w:pageBreakBefore | ./w:pPr/w:sectPr | ./w:pPr/w:numPr', $p)->length
+            && $xp->query('.//wp:inline[.//pic:pic]', $p)->length === 1
+            && $xp->query('.//w:drawing', $p)->length === 1
+            && (int)$xp->evaluate('string(.//wp:inline/wp:extent/@cx)', $p) >= 2000000;
+    }
+
+    /** Empty body paragraphs can separate screenshots; never consume structural breaks. */
+    private static function screenshotSeparator(DOMXPath $xp, DOMElement $p): bool
+    {
+        return $p->namespaceURI === self::W && $p->localName === 'p'
+            && in_array($xp->evaluate('string(w:pPr/w:pStyle/@w:val)', $p), ['', 'Normal', 'BodyText', 'FirstParagraph'], true)
+            && !$xp->query('./w:pPr/w:sectPr | ./w:pPr/w:pageBreakBefore | ./w:pPr/w:numPr | ./w:pPr/w:pBdr | ./w:pPr/w:shd', $p)->length
+            && !$xp->query('.//w:t[normalize-space(translate(., " ", " ")) != ""] | .//w:br[@w:type and @w:type != "textWrapping"] | .//w:drawing | .//w:pict | .//w:object | .//w:fldChar | .//w:fldSimple | .//w:instrText | .//w:tab | .//w:hyperlink | .//w:footnoteReference | .//w:endnoteReference | .//w:sym', $p)->length;
+    }
+
+    /** Fit consecutive standalone screenshots more compactly, not isolated diagrams. */
     private static function compactScreenshotSeries(DOMXPath $xp): bool
     {
-        // Pandoc's standard document has a single page section. Do not guess
-        // geometry for custom multi-section documents.
+        // Pandoc normally writes a single section, sometimes without geometry.
         $sections = $xp->query('//w:sectPr');
-        if ($sections->length !== 1) {
+        if ($sections->length > 1) {
             return false;
         }
-        $section = $sections->item(0);
-        // Pandoc may emit an empty sectPr: the editor supplies page geometry.
-        // Missing attributes must not disable screenshot spacing. Use a
-        // conservative 3,000,000 EMU (~3.28 in) display-height cap in that case.
-        $pageHeight = $xp->evaluate('string(w:pgSz/@w:h)', $section);
-        $top = $xp->evaluate('string(w:pgMar/@w:top)', $section);
-        $bottom = $xp->evaluate('string(w:pgMar/@w:bottom)', $section);
         $limit = 3000000;
-        if (preg_match('/^[0-9]+$/D', $pageHeight)
-            && preg_match('/^[0-9]+$/D', $top)
-            && preg_match('/^[0-9]+$/D', $bottom)) {
-            $height = (int)$pageHeight - (int)$top - (int)$bottom;
-            if ($height >= 5000) {
-                $limit = (int)floor($height * 0.40 * self::EMU_PER_TWIP);
+        $section = $sections->item(0);
+        if ($section) {
+            $pageHeight = $xp->evaluate('string(w:pgSz/@w:h)', $section);
+            $top = $xp->evaluate('string(w:pgMar/@w:top)', $section);
+            $bottom = $xp->evaluate('string(w:pgMar/@w:bottom)', $section);
+            if (preg_match('/^[0-9]+$/D', $pageHeight)
+                && preg_match('/^[0-9]+$/D', $top)
+                && preg_match('/^[0-9]+$/D', $bottom)) {
+                $height = (int)$pageHeight - (int)$top - (int)$bottom;
+                if ($height >= 5000) {
+                    $limit = (int)floor($height * 0.40 * self::EMU_PER_TWIP);
+                }
             }
         }
-        $eligible = static function (DOMElement $p) use ($xp): bool {
-            return $p->namespaceURI === self::W && $p->localName === 'p'
-                && in_array($xp->evaluate('string(w:pPr/w:pStyle/@w:val)', $p), ['', 'Normal', 'BodyText', 'FirstParagraph', 'Figure'], true)
-                && !$xp->query('.//w:t[normalize-space(.) != ""] | .//w:br | .//w:tab | .//wp:anchor | ./w:pPr/w:pageBreakBefore | ./w:pPr/w:sectPr | ./w:pPr/w:numPr', $p)->length
-                && $xp->query('.//wp:inline[.//pic:pic]', $p)->length === 1
-                && (int)$xp->evaluate('string(.//wp:inline/wp:extent/@cx)', $p) >= 3000000;
-        };
+        // Detect the entire series before modifying any picture dimensions.
+        // A short run of empty paragraphs is a visual separator, not a boundary.
+        $series = [];
+        $pictures = [];
+        $separators = [];
+        $pending = [];
+        foreach ($xp->query('/w:document/w:body/*') as $p) {
+            if (self::screenshotParagraph($xp, $p)) {
+                $pictures[] = $p;
+                $separators = array_merge($separators, $pending);
+                $pending = [];
+            } elseif ($pictures && count($pending) < 3 && self::screenshotSeparator($xp, $p)) {
+                $pending[] = $p;
+            } else {
+                if (count($pictures) >= 2) {
+                    $series[] = [$pictures, $separators];
+                }
+                $pictures = $separators = $pending = [];
+            }
+        }
+        if (count($pictures) >= 2) {
+            $series[] = [$pictures, $separators];
+        }
         $changed = false;
-        foreach ($xp->query('/w:document/w:body/w:p[.//wp:inline]') as $p) {
-            if (!$eligible($p)) {
-                continue;
-            }
-            $prev = $xp->query('preceding-sibling::*[1]', $p)->item(0);
-            $next = $xp->query('following-sibling::*[1]', $p)->item(0);
-            if ((!$prev || !$eligible($prev)) && (!$next || !$eligible($next))) {
-                continue;
-            }
-            $extent = $xp->query('.//wp:inline/wp:extent', $p)->item(0);
-            $transform = $xp->query('.//wp:inline//pic:spPr/a:xfrm/a:ext', $p)->item(0);
-            if (!$extent || !$transform) {
-                continue;
-            }
-            $cx = (int)$extent->getAttribute('cx');
-            $cy = (int)$extent->getAttribute('cy');
-            if ($cy > $limit && $cx > 0) {
-                // Keep the result eligible on a second pass even for portrait
-                // screenshots; do not reduce it below the wide-picture cutoff.
-                $newHeight = max($limit, (int)ceil(3000000 * $cy / $cx));
-                if ($newHeight < $cy) {
-                    $newWidth = max(3000000, (int)floor($cx * $newHeight / $cy));
+        foreach ($series as [$pictures, $separators]) {
+            foreach ($pictures as $p) {
+                $extent = $xp->query('.//wp:inline/wp:extent', $p)->item(0);
+                $transform = $xp->query('.//wp:inline//pic:spPr/a:xfrm/a:ext', $p)->item(0);
+                if (!$extent || !$transform) {
+                    continue;
+                }
+                $cx = (int)$extent->getAttribute('cx');
+                $cy = (int)$extent->getAttribute('cy');
+                if ($cy > $limit && $cx > 0) {
+                    // A width floor can defeat the height cap for portrait images.
+                    $newWidth = max(1, (int)floor($cx * $limit / $cy));
                     foreach ([$extent, $transform] as $size) {
                         $size->setAttribute('cx', (string)$newWidth);
-                        $size->setAttribute('cy', (string)$newHeight);
+                        $size->setAttribute('cy', (string)$limit);
                     }
                     $changed = true;
                 }
+                // A picture-only paragraph does not need its redundant soft
+                // breaks. Leave bookmarks, relationships and explicit breaks intact.
+                foreach (iterator_to_array($xp->query('.//w:br[not(@w:type) or @w:type="textWrapping"]', $p)) as $br) {
+                    $br->parentNode->removeChild($br);
+                    $changed = true;
+                }
+                $changed = self::paragraphProperty($xp, $p, 'spacing', ['before'=>'60','after'=>'60','line'=>'240','lineRule'=>'auto']) || $changed;
+                $changed = self::paragraphProperty($xp, $p, 'keepNext', ['val'=>'0']) || $changed;
+                $changed = self::paragraphProperty($xp, $p, 'keepLines', ['val'=>'0']) || $changed;
             }
-            $changed = self::paragraphProperty($xp, $p, 'spacing', ['before'=>'60','after'=>'60']) || $changed;
-            $changed = self::paragraphProperty($xp, $p, 'keepNext', ['val'=>'0']) || $changed;
+            foreach ($separators as $p) {
+                // Preserve the paragraph and any non-layout markup. A minimal
+                // line height avoids spending a full body-text line per separator.
+                $changed = self::paragraphProperty($xp, $p, 'spacing', ['before'=>'0','after'=>'0','line'=>'20','lineRule'=>'exact']) || $changed;
+                $changed = self::paragraphProperty($xp, $p, 'keepNext', ['val'=>'0']) || $changed;
+            }
         }
         return $changed;
     }

@@ -1,5 +1,5 @@
 {
   "name": "BookStack DOCX Export",
   "description": "Export BookStack pages, chapters and books to Microsoft Word (.docx).",
-  "version": "1.2.6"
+  "version": "1.2.7"
 }
