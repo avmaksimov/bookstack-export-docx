@@ -230,6 +230,72 @@ try {
     check($vx->query('./w:bookmarkStart[@w:name="screenshot_separator"] | ./w:bookmarkEnd[@w:id="99999"]', $blank)->length === 2, 'Separator bookmark lost');
     check($vx->query('.//w:br[@w:type="page"]', $pageBreak)->length === 1, 'Explicit page break lost');
     check(!DocxLayout::adjust($variant), 'Separated screenshot adjustment is not idempotent');
+    // Regression: a real BookStack export can contain five full-width
+    // screenshots in one paragraph separated only by ordinary space runs.
+    // Reproduce the OOXML shape without including private source documents.
+    $spaceDoc = new DOMDocument();
+    check($spaceDoc->loadXML('<w:document xmlns:w="' . $ns . '"><w:body><w:sectPr/></w:body></w:document>', LIBXML_NONET), 'Cannot create screenshot fixture');
+    $sx = new DOMXPath($spaceDoc);
+    $sx->registerNamespace('w', $ns);
+    $sx->registerNamespace('wp', 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing');
+    $sx->registerNamespace('pic', 'http://schemas.openxmlformats.org/drawingml/2006/picture');
+    $sx->registerNamespace('a', 'http://schemas.openxmlformats.org/drawingml/2006/main');
+    $sb = $sx->query('/w:document/w:body')->item(0);
+    $sect = $sx->query('./w:sectPr', $sb)->item(0);
+    $el = static function (string $name, array $attrs = []) use ($spaceDoc, $ns): DOMElement {
+        $node = $spaceDoc->createElementNS($ns, 'w:' . $name);
+        foreach ($attrs as $key => $value) {
+            $node->setAttributeNS($ns, 'w:' . $key, $value);
+        }
+        return $node;
+    };
+    $group = $el('p');
+    $group->appendChild($el('pPr'))->appendChild($el('pStyle', ['val'=>'FirstParagraph']));
+    $sb->insertBefore($el('bookmarkStart', ['id'=>'42','name'=>'screenshot_group']), $sect);
+    $sb->insertBefore($group, $sect);
+    $sb->insertBefore($el('bookmarkEnd', ['id'=>'42']), $sect);
+    for ($i = 0; $i < 5; $i++) {
+        if ($i > 0) {
+            $text = $el('t');
+            $text->setAttributeNS('http://www.w3.org/XML/1998/namespace', 'xml:space', 'preserve');
+            $text->appendChild($spaceDoc->createTextNode($i === 2 ? "\u{00A0}" : ' '));
+            $group->appendChild($el('r'))->appendChild($text);
+        }
+        $run = $spaceDoc->importNode($imageRuns[0], true);
+        $group->appendChild($run);
+        $drawing = $sx->query('.//wp:inline/wp:docPr', $run)->item(0);
+        if ($drawing) $drawing->setAttribute('id', (string)($i + 1));
+        foreach ($sx->query('.//wp:inline/wp:extent | .//pic:spPr/a:xfrm/a:ext', $run) as $extent) {
+            $extent->setAttribute('cx', '5334000');
+            $extent->setAttribute('cy', '4320000');
+        }
+    }
+    // Mixed text and explicit page breaks must not be converted to a series.
+    foreach (['text', 'page'] as $kind) {
+        $mixed = $group->cloneNode(true);
+        $separator = $sx->query('./w:r[w:t]', $mixed)->item(0);
+        if ($kind === 'text') {
+            $separator->firstChild->textContent = 'Keep this text';
+        } else {
+            $separator->replaceChild($el('br', ['type'=>'page']), $separator->firstChild);
+        }
+        $sb->insertBefore($mixed, $sect);
+    }
+    check(DocxLayout::adjust($spaceDoc), 'Space-separated screenshots were not adjusted');
+    $singles = $sx->query('/w:document/w:body/w:p[count(.//wp:inline)=1]');
+    check($singles->length === 5, 'Space-separated group did not split into five paragraphs');
+    foreach ($singles as $p) {
+        check($sx->query('./w:pPr/w:spacing[@w:before="60" and @w:after="60"]', $p)->length === 1, 'Screenshot spacing not compacted');
+        $extent = $sx->query('.//wp:inline/wp:extent', $p)->item(0);
+        check((int)$extent->getAttribute('cy') === 3000000, 'Screenshot height not capped');
+        check(abs((int)$extent->getAttribute('cx') / (int)$extent->getAttribute('cy') - 5334000 / 4320000) < 0.00001, 'Screenshot aspect ratio changed');
+    }
+    check($sx->query('/w:document/w:body/w:p[count(.//wp:inline)=5]')->length === 2, 'Mixed text or explicit break group was split');
+    check($sx->query('//w:t[.="Keep this text"]')->length === 1, 'Mixed text lost');
+    check($sx->query('//w:br[@w:type="page"]')->length === 1, 'Explicit page break lost');
+    check($sx->query('//w:bookmarkStart[@w:name="screenshot_group"] | //w:bookmarkEnd[@w:id="42"]')->length === 2, 'Outer bookmark lost');
+    check($sx->query('//wp:inline')->length === 15, 'Screenshot occurrence count changed');
+    check(!DocxLayout::adjust($spaceDoc), 'Space-separated screenshot adjustment is not idempotent');
     echo "DOCX table geometry, header grouping, image alignment and pagination hints: OK\n";
 } finally {
     @unlink($dir . '/input.html');

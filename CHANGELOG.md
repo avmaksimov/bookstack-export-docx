@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.8
+
+Release title: Fix Space-Separated Screenshot Pagination
+
+- Split large picture-only paragraphs whose screenshots are separated by whitespace runs rather than explicit line breaks.
+- Apply existing screenshot height and spacing limits to the resulting independent paragraphs.
+- Add regression coverage for five space-separated screenshots, preserving mixed content, explicit page breaks and bookmarks.
+
 ## 1.2.7
 
 Release title: Compact Screenshot Sequences

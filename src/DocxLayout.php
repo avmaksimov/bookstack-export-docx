@@ -357,7 +357,7 @@ final class DocxLayout
         return $changed;
     }
 
-    /** Split existing line-separated screenshot groups, never inline icons or mixed content. */
+    /** Split existing whitespace- or line-separated screenshot groups, never inline icons or mixed content. */
     private static function splitPictures(DOMXPath $xp, DOMElement $p): bool
     {
         if ($xp->query('./w:pPr/w:sectPr | ./w:pPr/w:numPr | ./w:pPr/w:pageBreakBefore | .//wp:anchor | .//w:t[normalize-space(translate(., " ", " ")) != ""]', $p)->length
@@ -386,8 +386,15 @@ final class DocxLayout
                 return false;
             }
             $child = $children->item(0);
-            if ($child->namespaceURI === self::W && $child->localName === 'br'
-                && in_array($child->getAttributeNS(self::W, 'type'), ['', 'textWrapping'], true)) {
+            // Pandoc can collapse HTML whitespace between block-sized pictures
+            // into ordinary space-only runs instead of explicit soft breaks.
+            // Treat both as separators, but never split adjacent unseparated
+            // drawings, small icons, mixed text or structural page breaks.
+            $softBreak = $child->namespaceURI === self::W && $child->localName === 'br'
+                && in_array($child->getAttributeNS(self::W, 'type'), ['', 'textWrapping'], true);
+            $whitespace = $child->namespaceURI === self::W && $child->localName === 't'
+                && trim(str_replace("\u{00A0}", ' ', $child->textContent)) === '';
+            if ($softBreak || $whitespace) {
                 if (count($group) > 1) {
                     return false;
                 }
@@ -395,10 +402,6 @@ final class DocxLayout
                     $groups[] = $group[0];
                     $group = [];
                 }
-                continue;
-            }
-            if ($child->namespaceURI === self::W && $child->localName === 't'
-                && trim(str_replace("\u{00A0}", ' ', $child->textContent)) === '') {
                 continue;
             }
             if ($child->namespaceURI !== self::W || $child->localName !== 'drawing'

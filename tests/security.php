@@ -104,7 +104,7 @@ try {
     need(Illuminate\Support\Facades\DB::connection()->getConfig('host')==='database','Unexpected DB host');
     need(!setting('app-public'),'Test instance must not be public');
     $manifest=json_decode(file_get_contents('/app/www/themes/custom/modules/bookstack-docx-export/bookstack-module.json'),true);
-    need($manifest['version']==='1.2.7','Unexpected module version');
+    need($manifest['version']==='1.2.8','Unexpected module version');
     $admin=User::query()->where('email','admin@admin.com')->firstOrFail();
     need($admin->hasSystemRole('admin') && $admin->can('access-api'),'Default test admin lacks expected role or API access');
     $run=bin2hex(random_bytes(5)); $password=Str::random(32).'Aa1!';
