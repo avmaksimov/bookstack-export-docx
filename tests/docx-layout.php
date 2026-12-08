@@ -25,12 +25,17 @@ $markup = '<p>' . $img(150, 'outside') . '</p>'
     . '<tr><td>Data A</td><td>Data B</td></tr></table>'
     . '<p>Screenshot explanation</p><p>' . $img(400, 'screen1') . '<br>' . $img(400, 'screen2') . '</p>'
     . '<p>' . $img(8, 'icon1') . '<br>' . $img(8, 'icon2') . '</p>'
+    . '<table><colgroup><col style="width:5%"><col style="width:6%"><col style="width:89%"></colgroup>'
+    . '<tr><td class="align-center">A</td><td>B</td><td class="align-center">Centered</td></tr>'
+    . '<tr><td>' . $img(80, 'narrow1') . '</td><td>' . $img(80, 'narrow2') . '</td><td>Left by default</td></tr>'
+    . '<tr><td colspan="3"><pre><code class="language-bash">sudo dnf install -y pkg</code></pre></td></tr></table>'
     . '<div class="cm-editor language-bash"><div class="cm-scroller"><div class="cm-content">'
     . '<div class="cm-line">sudo dnf install -y pkg</div></div></div></div>';
 $html = '<html><body><div class="page-content"><div><h1 id="bkmrk-page-title">Layout test</h1>' . $markup . '</div></div></body></html>';
 $safe = SafeHtml::fromContained($html, 'Layout test', 'page');
 check(str_contains($safe, 'align="center"') && str_contains($safe, 'align="right"'), 'Missing cell alignment');
 check(str_contains($safe, '<code class="language-bash">sudo'), 'Missing explicit CodeMirror language');
+check(str_contains($safe, '<td align="left">Left by default</td>'), 'Missing explicit default cell alignment');
 $dir = sys_get_temp_dir() . '/bs-docx-geometry-test-' . bin2hex(random_bytes(12));
 check(mkdir($dir, 0700), 'Cannot create test directory');
 function readDoc(string $path): array {
@@ -111,6 +116,32 @@ try {
     check($after->query($body . '/w:p[count(.//wp:inline)=1]')->length === 3, 'Screenshot paragraphs missing');
     check($after->query($body . '/w:p[.//w:t="Screenshot explanation"]/w:pPr/w:keepNext[@w:val="1"]')->length === 1, 'Short explanation not kept with picture');
     check($after->query($body . '/w:p[count(.//wp:inline)=1]/w:pPr/w:keepNext[@w:val="0"]')->length === 3, 'Independent pictures still chained');
+    $mixed = '//w:tbl[3]';
+    check($after->evaluate('string(' . $mixed . '/w:tr[1]/w:tc[3]/w:p/w:pPr/w:jc/@w:val)') === 'center', 'Explicit center alignment lost');
+    check($after->evaluate('string(' . $mixed . '/w:tr[2]/w:tc[3]/w:p/w:pPr/w:jc/@w:val)') === 'left', 'Default alignment inherited from column');
+    $icon1 = $mixed . '/w:tr[2]/w:tc[1]';
+    $icon2 = $mixed . '/w:tr[2]/w:tc[2]';
+    check(dimensions($after, $icon1) === dimensions($after, $icon2), 'Narrow icons have different size caps');
+    foreach ([$icon1, $icon2] as $i => $cell) {
+        $width = $after->evaluate('string(' . $mixed . '/w:tblGrid/w:gridCol[' . ($i + 1) . ']/@w:w)');
+        check($after->evaluate('string(' . $cell . '/w:tcPr/w:tcW/@w:w)') === $width, 'Explicit cell width differs from grid');
+        check($after->query($cell . '//wp:inline[@distL="0" and @distR="0"]')->length === 1, 'Image wrap distance not reset');
+        check($after->query($cell . '/w:p/w:pPr/w:jc[@w:val="center"]')->length === 1, 'Icon is not centered');
+    }
+    check($after->query($mixed . '//w:p[w:pPr/w:pStyle[@w:val="SourceCode"]]/w:pPr/w:shd[@w:fill="F5F5F5"]')->length === 1, 'Missing code background in table');
+    check($after->query($mixed . '//w:p[w:pPr/w:pStyle[@w:val="SourceCode"]]/w:pPr/w:pBdr/w:top')->length === 1, 'Missing code border in table');
+    $screens = $after->query($body . '/w:p[count(.//wp:inline)=1 and w:pPr/w:spacing[@w:before="60" and @w:after="60"]]');
+    check($screens->length === 2, 'Adjacent screenshot spacing not compacted');
+    $section = $after->query('//w:sectPr')->item(0);
+    $usable = (int)$after->evaluate('string(w:pgSz/@w:h)', $section)
+        - (int)$after->evaluate('string(w:pgMar/@w:top)', $section) - (int)$after->evaluate('string(w:pgMar/@w:bottom)', $section);
+    foreach ($screens as $screen) {
+        $size = $after->query('.//wp:inline/wp:extent', $screen)->item(0);
+        $cx = (int)$size->getAttribute('cx');
+        $cy = (int)$size->getAttribute('cy');
+        check($cy <= max((int)floor($usable * 0.40 * 635), 3000000) + 2, 'Screenshot remains too tall');
+        check(abs($cx / $cy - 1) < 0.001, 'Screenshot aspect ratio changed');
+    }
     check($after->query('//wp:inline')->length === $before->query('//wp:inline')->length, 'Image occurrence count changed');
     check(!DocxLayout::adjust($afterDoc), 'Layout adjustment is not idempotent');
     echo "DOCX table geometry, header grouping, image alignment and pagination hints: OK\n";

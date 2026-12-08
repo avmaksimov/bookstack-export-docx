@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.5
+
+Release title: Consistent Table Alignment and Compact Screenshots
+
+- Preserve individual cell alignment, defaulting ordinary cells to left alignment.
+- Set explicit fixed-grid cell widths and use a shared size cap for square icons in narrow columns, without upscaling.
+- Add subtle background and borders to code blocks while retaining syntax highlighting.
+- Reduce spacing and limit display height for consecutive standalone screenshots where page geometry permits, preserving embedded media.
+- Extend regression tests for cell alignment, code styling and screenshot groups.
+
 ## 1.2.4
 
 Release title: Refined Image Alignment and Pagination

@@ -108,9 +108,18 @@ final class SafeHtml
                     break;
                 }
             }
-            if (in_array($alignment, ['left', 'center', 'right'], true)) {
-                $attrs .= ' align="' . $alignment . '"';
+            // The HTML reader otherwise inherits alignment from the column's
+            // first cell. An unaligned TD is left-aligned in BookStack.
+            if (!in_array($alignment, ['left', 'center', 'right', 'justify'], true)) {
+                $alignment = $tag === 'th' ? 'center' : 'left';
             }
+            // Recognize only the bounded text-align property, never arbitrary CSS.
+            foreach (explode(';', $node->getAttribute('style')) as $declaration) {
+                if (preg_match('/^\s*text-align\s*:\s*(left|center|right)\s*$/iD', $declaration, $m)) {
+                    $alignment = strtolower($m[1]);
+                }
+            }
+            $attrs .= ' align="' . ($alignment === 'justify' ? 'left' : $alignment) . '"';
         }
         // Only a validated numeric column width may survive CSS sanitization.
         if ($tag === 'col' && preg_match('/^width:(?:100\.000000|[0-9]{1,2}\.[0-9]{6})%$/D', $node->getAttribute('style'))) {

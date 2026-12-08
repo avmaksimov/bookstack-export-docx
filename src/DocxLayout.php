@@ -52,6 +52,10 @@ final class DocxLayout
             if (!$grid || min($grid) <= 0) {
                 continue;
             }
+            // Use one upper bound for square icons in narrow columns, without
+            // enlarging any original image. Avoid tiny/degenerate columns.
+            $narrow = array_filter($grid, static fn($w) => $w >= 240 && $w <= 650);
+            $iconLimit = $narrow ? min(320, min($narrow) - 100) : 320;
             $rows = iterator_to_array($xp->query('./w:tr', $table));
             foreach ($rows as $row) {
                 $position = (int) $xp->evaluate('string(w:trPr/w:gridBefore/@w:val)', $row);
@@ -69,6 +73,24 @@ final class DocxLayout
                         $compact = false;
                         continue;
                     }
+                    // Explicit preferred cell widths prevent editors from
+                    // recalculating individual widths around inline pictures.
+                    if ($xp->evaluate('string(w:tblPr/w:tblLayout/@w:type)', $table) === 'fixed') {
+                        $pr = self::cellProperties($xp, $cell);
+                        $preferred = $xp->query('./w:tcW', $pr)->item(0);
+                        if (!$preferred) {
+                            $preferred = self::element($cell, 'tcW');
+                            $pr->insertBefore($preferred, $xp->query('./*[not(self::w:cnfStyle)]', $pr)->item(0));
+                            $changed = true;
+                        }
+                        foreach (['type'=>'dxa', 'w'=>(string)$width] as $key => $value) {
+                            if ($preferred->getAttributeNS(self::W, $key) !== $value) {
+                                $preferred->setAttributeNS(self::W, 'w:' . $key, $value);
+                                $changed = true;
+                            }
+                        }
+                    }
+                    $pictureOnly = self::isPictureCell($xp, $cell);
                     // Pandoc's default Table style has 108 twips on each side.
                     // Use smaller explicit margins in very narrow cells, unless
                     // the generated document already specifies cell/table margins.
@@ -84,9 +106,9 @@ final class DocxLayout
                         $mar = self::element($cell, 'tcMar');
                         $before = $xp->query('./w:textDirection | ./w:tcFitText | ./w:vAlign | ./w:hideMark | ./w:headers | ./w:cellIns | ./w:cellDel | ./w:cellMerge | ./w:tcPrChange', $pr)->item(0);
                         $pr->insertBefore($mar, $before);
-                        foreach (['left', 'right'] as $side) {
+                        foreach (['top'=>0,'left'=>40,'bottom'=>0,'right'=>40] as $side => $value) {
                             $m = self::element($cell, $side);
-                            $m->setAttributeNS(self::W, 'w:w', '40');
+                            $m->setAttributeNS(self::W, 'w:w', (string)$value);
                             $m->setAttributeNS(self::W, 'w:type', 'dxa');
                             $mar->appendChild($m);
                         }
@@ -124,6 +146,9 @@ final class DocxLayout
                             continue;
                         }
                         $limit = $available * self::EMU_PER_TWIP;
+                        if ($pictureOnly && $width >= 240 && $width <= 650 && $cx / $cy >= 0.75 && $cx / $cy <= 1.33) {
+                            $limit = min($limit, $iconLimit * self::EMU_PER_TWIP);
+                        }
                         if ($cx > $limit) {
                             $cy = max(1, (int) floor($cy * ($limit / $cx)));
                             foreach ([$extent, $transform] as $size) {
@@ -175,7 +200,18 @@ final class DocxLayout
         if (self::spacePictures($xp)) {
             $changed = true;
         }
+        $changed = self::styleCode($xp) || $changed;
         return $changed;
+    }
+
+    private static function cellProperties(DOMXPath $xp, DOMElement $cell): DOMElement
+    {
+        $pr = $xp->query('./w:tcPr', $cell)->item(0);
+        if (!$pr) {
+            $pr = self::element($cell, 'tcPr');
+            $cell->insertBefore($pr, $cell->firstChild);
+        }
+        return $pr;
     }
 
     /** Set a direct Word paragraph property in schema order, overriding inherited styles. */
@@ -214,17 +250,30 @@ final class DocxLayout
         return $changed;
     }
 
+    private static function isPictureCell(DOMXPath $xp, DOMElement $cell): bool
+    {
+        return $xp->query('./w:p', $cell)->length === 1
+            && $xp->query('.//wp:inline[.//pic:pic]', $cell)->length === 1
+            && !$xp->query('.//w:t[normalize-space(.) != ""] | .//w:tab | .//w:br | .//wp:anchor | .//w:tcPr/w:vMerge | .//w:numPr', $cell)->length;
+    }
+
     /** Single-picture cells are treated as icons, not as text-alignment hints. */
     private static function centerPictureCell(DOMXPath $xp, DOMElement $cell): bool
     {
-        if ($xp->query('./w:p', $cell)->length !== 1
-            || $xp->query('.//wp:inline[.//pic:pic]', $cell)->length !== 1
-            || $xp->query('.//w:t[normalize-space(.) != ""] | .//w:tab | .//w:br | .//wp:anchor | .//w:tcPr/w:vMerge | .//w:numPr', $cell)->length) {
+        if (!self::isPictureCell($xp, $cell)) {
             return false;
         }
         $p = $xp->query('./w:p', $cell)->item(0);
         $changed = self::paragraphProperty($xp, $p, 'jc', ['val'=>'center']);
         $changed = self::paragraphProperty($xp, $p, 'ind', ['left'=>'0', 'right'=>'0', 'firstLine'=>'0']) || $changed;
+        $changed = self::paragraphProperty($xp, $p, 'spacing', ['before'=>'0', 'after'=>'0']) || $changed;
+        $inline = $xp->query('.//wp:inline', $p)->item(0);
+        foreach (['distT','distB','distL','distR'] as $name) {
+            if ($inline->getAttribute($name) !== '0') {
+                $inline->setAttribute($name, '0');
+                $changed = true;
+            }
+        }
         $ind = $xp->query('./w:pPr/w:ind', $p)->item(0);
         foreach (['start','end','hanging','leftChars','rightChars','startChars','endChars','firstLineChars','hangingChars'] as $attr) {
             if ($ind->hasAttributeNS(self::W, $attr)) {
@@ -236,6 +285,19 @@ final class DocxLayout
         if (!$pr) {
             $pr = self::element($cell, 'tcPr');
             $cell->insertBefore($pr, $cell->firstChild);
+        }
+        $mar = $xp->query('./w:tcMar', $pr)->item(0);
+        if (!$mar && !$xp->query('../../w:tblPr/w:tblCellMar', $cell)->length) {
+            $mar = self::element($cell, 'tcMar');
+            $before = $xp->query('./w:textDirection | ./w:tcFitText | ./w:vAlign | ./w:hideMark | ./w:headers | ./w:cellIns | ./w:cellDel | ./w:cellMerge | ./w:tcPrChange', $pr)->item(0);
+            $pr->insertBefore($mar, $before);
+            foreach (['top'=>0,'left'=>108,'bottom'=>0,'right'=>108] as $side => $value) {
+                $m = self::element($cell, $side);
+                $m->setAttributeNS(self::W, 'w:w', (string)$value);
+                $m->setAttributeNS(self::W, 'w:type', 'dxa');
+                $mar->appendChild($m);
+            }
+            $changed = true;
         }
         $align = $xp->query('./w:vAlign', $pr)->item(0);
         if (!$align) {
@@ -364,6 +426,7 @@ final class DocxLayout
         foreach (iterator_to_array($xp->query('/w:document/w:body/w:p[.//wp:inline]')) as $p) {
             $changed = self::splitPictures($xp, $p) || $changed;
         }
+        $changed = self::compactScreenshotSeries($xp) || $changed;
         foreach ($xp->query('/w:document/w:body/w:p[count(.//wp:inline[.//pic:pic])=1 and not(.//w:t[normalize-space(.) != ""])]') as $p) {
             $style = $xp->evaluate('string(w:pPr/w:pStyle/@w:val)', $p);
             if (!in_array($style, ['', 'Normal', 'BodyText', 'FirstParagraph', 'Figure'], true)
@@ -391,6 +454,88 @@ final class DocxLayout
             }
             if (trim($text) !== '' && mb_strlen($text, 'UTF-8') <= 120) {
                 $changed = self::paragraphProperty($xp, $prev, 'keepNext', ['val'=>'1']) || $changed;
+            }
+        }
+        return $changed;
+    }
+
+    /** Fit adjacent standalone screenshots more compactly, not isolated diagrams. */
+    private static function compactScreenshotSeries(DOMXPath $xp): bool
+    {
+        // Pandoc's standard document has a single page section. Do not guess
+        // geometry for custom multi-section documents.
+        $sections = $xp->query('//w:sectPr');
+        if ($sections->length !== 1) {
+            return false;
+        }
+        $section = $sections->item(0);
+        $height = (int)$xp->evaluate('string(w:pgSz/@w:h)', $section)
+            - (int)$xp->evaluate('string(w:pgMar/@w:top)', $section)
+            - (int)$xp->evaluate('string(w:pgMar/@w:bottom)', $section);
+        if ($height < 5000) {
+            return false;
+        }
+        $limit = (int)floor($height * 0.40 * self::EMU_PER_TWIP);
+        $eligible = static function (DOMElement $p) use ($xp): bool {
+            return $p->namespaceURI === self::W && $p->localName === 'p'
+                && in_array($xp->evaluate('string(w:pPr/w:pStyle/@w:val)', $p), ['', 'Normal', 'BodyText', 'FirstParagraph', 'Figure'], true)
+                && !$xp->query('.//w:t[normalize-space(.) != ""] | .//w:br | .//w:tab | .//wp:anchor | ./w:pPr/w:pageBreakBefore | ./w:pPr/w:sectPr | ./w:pPr/w:numPr', $p)->length
+                && $xp->query('.//wp:inline[.//pic:pic]', $p)->length === 1
+                && (int)$xp->evaluate('string(.//wp:inline/wp:extent/@cx)', $p) >= 3000000;
+        };
+        $changed = false;
+        foreach ($xp->query('/w:document/w:body/w:p[.//wp:inline]') as $p) {
+            if (!$eligible($p)) {
+                continue;
+            }
+            $prev = $xp->query('preceding-sibling::*[1]', $p)->item(0);
+            $next = $xp->query('following-sibling::*[1]', $p)->item(0);
+            if ((!$prev || !$eligible($prev)) && (!$next || !$eligible($next))) {
+                continue;
+            }
+            $extent = $xp->query('.//wp:inline/wp:extent', $p)->item(0);
+            $transform = $xp->query('.//wp:inline//pic:spPr/a:xfrm/a:ext', $p)->item(0);
+            if (!$extent || !$transform) {
+                continue;
+            }
+            $cx = (int)$extent->getAttribute('cx');
+            $cy = (int)$extent->getAttribute('cy');
+            if ($cy > $limit && $cx > 0) {
+                // Keep the result eligible on a second pass even for portrait
+                // screenshots; do not reduce it below the wide-picture cutoff.
+                $newHeight = max($limit, (int)ceil(3000000 * $cy / $cx));
+                if ($newHeight < $cy) {
+                    $newWidth = max(3000000, (int)floor($cx * $newHeight / $cy));
+                    foreach ([$extent, $transform] as $size) {
+                        $size->setAttribute('cx', (string)$newWidth);
+                        $size->setAttribute('cy', (string)$newHeight);
+                    }
+                    $changed = true;
+                }
+            }
+            $changed = self::paragraphProperty($xp, $p, 'spacing', ['before'=>'60','after'=>'60']) || $changed;
+            $changed = self::paragraphProperty($xp, $p, 'keepNext', ['val'=>'0']) || $changed;
+        }
+        return $changed;
+    }
+
+    /** Light code background and border; retain the syntax-highlighted runs. */
+    private static function styleCode(DOMXPath $xp): bool
+    {
+        $changed = false;
+        foreach ($xp->query('//w:p[w:pPr/w:pStyle[@w:val="SourceCode"]]') as $p) {
+            $changed = self::paragraphProperty($xp, $p, 'shd', ['val'=>'clear','color'=>'auto','fill'=>'F5F5F5']) || $changed;
+            $changed = self::paragraphProperty($xp, $p, 'pBdr', []) || $changed;
+            $border = $xp->query('./w:pPr/w:pBdr', $p)->item(0);
+            if (!$border->hasChildNodes()) {
+                foreach (['top','left','bottom','right','between'] as $side) {
+                    $line = self::element($p, $side);
+                    foreach (['val'=>'single','sz'=>'4','space'=>'1','color'=>'D9D9D9'] as $key => $value) {
+                        $line->setAttributeNS(self::W, 'w:' . $key, $value);
+                    }
+                    $border->appendChild($line);
+                }
+                $changed = true;
             }
         }
         return $changed;
